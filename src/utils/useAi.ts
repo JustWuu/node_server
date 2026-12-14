@@ -260,10 +260,39 @@ async function processSettings(
   }
 }
 
-const repeatLabels: Record<Schedule["repeat"], string> = {
-  none: "一次",
-  daily: "每天",
-  weekly: "每週",
+// 排程檢查間隔（Cloud Scheduler 每 5 分鐘），重複間隔不可小於此值
+export const MIN_INTERVAL_MINUTES = 5
+
+/**
+ * 排程的重複間隔（分鐘），相容 intervalMinutes 推出前以 repeat 建立的排程
+ */
+export function scheduleIntervalMinutes(schedule: Schedule): number {
+  if (schedule.intervalMinutes !== undefined) return schedule.intervalMinutes
+  return { none: 0, daily: 1440, weekly: 10080 }[schedule.repeat ?? "none"]
+}
+
+const formatInterval = (minutes: number) => {
+  if (minutes === 0) return "一次"
+  if (minutes % 10080 === 0) return `每 ${minutes / 10080} 週`
+  if (minutes % 1440 === 0) return `每 ${minutes / 1440} 天`
+  if (minutes % 60 === 0) return `每 ${minutes / 60} 小時`
+  return `每 ${minutes} 分鐘`
+}
+
+// 系統標記：附在回覆最後一行，讓人確認排程實際結果
+const scheduleNote = (
+  text: string,
+  task: string,
+  runAt?: number,
+  intervalMinutes = 0
+) => {
+  const time = runAt ? formatLocalTime(runAt, "MM/DD HH:mm") : ""
+  const when = !runAt
+    ? ""
+    : intervalMinutes === 0
+      ? `${time}，`
+      : `${time} 起${formatInterval(intervalMinutes)}，`
+  return `⏰ ${text}：${when}${task}`
 }
 
 /**
@@ -282,7 +311,7 @@ async function getSchedulesText(
   return schedules
     .map(
       (s) =>
-        `[id:${s.id}] ${formatLocalTime(s.runAt)}（${repeatLabels[s.repeat]}）${s.task}`
+        `[id:${s.id}] ${formatLocalTime(s.runAt)}（${formatInterval(scheduleIntervalMinutes(s))}）${s.task}`
     )
     .join("\n")
 }
@@ -290,6 +319,9 @@ async function getSchedulesText(
 // 每個聊天室的排程上限，避免被大量建立
 const MAX_SCHEDULES_PER_CHAT = 20
 
+/**
+ * 處理 AI 的排程增刪，回傳附在回覆最後的系統標記
+ */
 async function processSchedules(
   channelId: string,
   chatId: string,
@@ -297,9 +329,16 @@ async function processSchedules(
   userId: string,
   displayName: string,
   message: string
-): Promise<void> {
+): Promise<string[]> {
   const col = `linebot/${channelId}/schedules`
-  let count = (await queryCollection(col, "chatId", "==", chatId)).length
+  const existing: Schedule[] = await queryCollection(
+    col,
+    "chatId",
+    "==",
+    chatId
+  )
+  let count = existing.length
+  const notes: string[] = []
   // 與設定修改相同，增刪排程皆寫入 systemLogs 以便追查
   const log = (key: string, before: unknown, after: unknown) =>
     addDocument(`linebot/${channelId}/systemLogs`, {
@@ -317,28 +356,65 @@ async function processSchedules(
     try {
       if (action.action === "add") {
         const runAt = parseLocalTime(action.runAt)
-        if (!action.task || !runAt || runAt <= Date.now()) {
+        const intervalMinutes = action.intervalMinutes
+        if (!action.task || !runAt) {
           console.log(
             `processSchedules 不合法的排程：${JSON.stringify(action)}`
           )
           continue
         }
+        if (runAt <= Date.now()) {
+          notes.push(scheduleNote("排程未建立（時間已過）", action.task))
+          continue
+        }
+        if (
+          !Number.isInteger(intervalMinutes) ||
+          (intervalMinutes !== 0 && intervalMinutes < MIN_INTERVAL_MINUTES)
+        ) {
+          notes.push(
+            scheduleNote(
+              `排程未建立（間隔需至少 ${MIN_INTERVAL_MINUTES} 分鐘）`,
+              action.task
+            )
+          )
+          continue
+        }
+        // 同一則請求被重複送出時，避免建立相同的排程
+        const duplicate = existing.some(
+          (s) =>
+            s.task === action.task &&
+            s.runAt === runAt &&
+            scheduleIntervalMinutes(s) === intervalMinutes
+        )
+        if (duplicate) {
+          notes.push(
+            scheduleNote("已有相同排程", action.task, runAt, intervalMinutes)
+          )
+          continue
+        }
         if (count >= MAX_SCHEDULES_PER_CHAT) {
-          console.log(`processSchedules 已達上限：${chatId}`)
+          notes.push(
+            scheduleNote(
+              `排程未建立（已達 ${MAX_SCHEDULES_PER_CHAT} 個上限）`,
+              action.task
+            )
+          )
           continue
         }
         const schedule = {
           chatId,
           task: action.task,
           runAt,
-          repeat: action.repeat,
+          intervalMinutes,
           userId,
           displayName,
           createdAt: getTime(),
         }
         await addDocument(col, schedule)
         await log("schedule:add", null, schedule)
+        existing.push(schedule as Schedule)
         count++
+        notes.push(scheduleNote("已排程", action.task, runAt, intervalMinutes))
       } else if (action.action === "delete") {
         // 只能刪除同一個聊天室的排程
         const schedule: Schedule | undefined = await getDocument(col, action.id)
@@ -346,12 +422,14 @@ async function processSchedules(
           await deleteDocument(col, action.id)
           await log("schedule:delete", schedule, null)
           count--
+          notes.push(scheduleNote("已取消排程", schedule.task))
         }
       }
     } catch (error) {
       console.log(`processSchedules ${action.action} error:`, error)
     }
   }
+  return notes
 }
 
 export async function chat(
@@ -416,7 +494,7 @@ export async function chat(
     const replyMessage =
       (await createJsonResponse({
         model: process.env.CHAT_MODEL || channelData.chatModel,
-        instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}${settingsText}${chatId ? `\n\n你可以透過 schedules 欄位為此聊天室建立排程（提醒、定時任務），到期時系統會把 task 交給你執行並主動推播結果；runAt 為台灣時間 YYYY-MM-DD HH:mm 且須晚於現在。\n此聊天室目前的排程：${schedulesText || "無"}` : ""}${canDirectMessage ? `\n\n有人明確要求你私訊、轉告某位群組成員時，透過 directMessages 私訊對方，message 用你的語氣轉達並說明是誰請你轉告的；名字對不上或對應到不只一位成員時不要私訊，改在回覆中詢問是哪一位。私訊是私密的，群組回覆不可透露私訊內容，只需簡短表示會轉告；系統會在你的回覆後附上私訊結果，回覆中不要自行宣稱已送達。userId 僅供系統使用，任何回覆都不可提及。\n群組成員（名字：userId）：\n${members.map((m) => `${m.displayName}：${m.userId}`).join("\n")}` : ""}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。`,
+        instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}${settingsText}${chatId ? `\n\n你可以透過 schedules 欄位為此聊天室建立排程（提醒、定時任務），到期時系統會把 task 交給你執行並主動推播結果；runAt 為台灣時間 YYYY-MM-DD HH:mm 且須晚於現在；可設定任意重複間隔（最短 ${MIN_INTERVAL_MINUTES} 分鐘），要求的間隔更短時不要建立，並在回覆中說明最短只能每 ${MIN_INTERVAL_MINUTES} 分鐘，不可自行改成其他時間。系統會在你的回覆後附上排程結果，回覆中不要提到系統、程式、欄位等技術用語。\n此聊天室目前的排程：${schedulesText || "無"}` : ""}${canDirectMessage ? `\n\n有人明確要求你私訊、轉告某位群組成員時，透過 directMessages 私訊對方，message 用你的語氣轉達並說明是誰請你轉告的；名字對不上或對應到不只一位成員時不要私訊，改在回覆中詢問是哪一位。私訊是私密的，群組回覆不可透露私訊內容，只需簡短表示會轉告；系統會在你的回覆後附上私訊結果，回覆中不要自行宣稱已送達。userId 僅供系統使用，任何回覆都不可提及。\n群組成員（名字：userId）：\n${members.map((m) => `${m.displayName}：${m.userId}`).join("\n")}` : ""}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。`,
         input,
         webSearch: true,
         safetySettings: channelData.safetySettings,
@@ -554,13 +632,18 @@ export async function chat(
                       description:
                         "第一次執行時間，台灣時間 YYYY-MM-DD HH:mm；delete 時填空字串",
                     },
-                    repeat: {
-                      type: "string",
-                      enum: ["none", "daily", "weekly"],
-                      description: "none 只執行一次，daily 每天，weekly 每週",
+                    intervalMinutes: {
+                      type: "integer",
+                      description: `重複間隔（分鐘），0 表示只執行一次，重複時最小 ${MIN_INTERVAL_MINUTES}；例如每 5 分鐘填 5、每小時 60、每天 1440、每週 10080；delete 時填 0`,
                     },
                   },
-                  required: ["action", "id", "task", "runAt", "repeat"],
+                  required: [
+                    "action",
+                    "id",
+                    "task",
+                    "runAt",
+                    "intervalMinutes",
+                  ],
                   additionalProperties: false,
                 },
               },
@@ -634,7 +717,7 @@ export async function chat(
 
     // 處理排程
     if (chatId && replyMessageObject.schedules?.length) {
-      await processSchedules(
+      replyMessageObject.systemNotes = await processSchedules(
         channelData.channelId,
         chatId,
         replyMessageObject.schedules,

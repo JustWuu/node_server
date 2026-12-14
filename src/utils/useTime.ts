@@ -26,8 +26,11 @@ export function parseLocalTime(value: string): number | undefined {
   return parsed.isValid() ? parsed.valueOf() : undefined
 }
 /**
- * 將毫秒轉成 TIME_ZONE 時區的 YYYY-MM-DD HH:mm
+ * 將毫秒轉成 TIME_ZONE 時區的時間字串，預設 YYYY-MM-DD HH:mm
  */
-export function formatLocalTime(ms: number): string {
-  return dayjs(ms).tz(process.env.TIME_ZONE!).format("YYYY-MM-DD HH:mm")
+export function formatLocalTime(
+  ms: number,
+  format: string = "YYYY-MM-DD HH:mm"
+): string {
+  return dayjs(ms).tz(process.env.TIME_ZONE!).format(format)
 }

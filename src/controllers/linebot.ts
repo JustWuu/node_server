@@ -161,14 +161,14 @@ const sendDirectMessages = async (
   source: webhook.Source,
   members: ChatMember[],
   directMessages: DirectMessage[]
-): Promise<string> => {
+): Promise<string[]> => {
   const client = new messagingApi.MessagingApiClient(getClientConfig(channelId))
   const notes: string[] = []
   for (const dm of directMessages.slice(0, 3)) {
     // 只能私訊清單中的成員，避免 AI 編造 userId
     const member = members.find((m) => m.userId === dm.userId)
     if (!member) {
-      notes.push("（找不到這位群組成員，沒有私訊）")
+      notes.push("✉️ 找不到這位群組成員，未私訊")
       continue
     }
     const name = member.displayName
@@ -180,7 +180,7 @@ const sendDirectMessages = async (
         await client.getRoomMemberProfile(source.roomId, dm.userId)
       }
     } catch {
-      notes.push(`（${name}不在這個群組，沒辦法私訊）`)
+      notes.push(`✉️ ${name}不在這個群組，無法私訊`)
       await removeMember(channelId, getChatId(source)!, dm.userId)
       continue
     }
@@ -188,7 +188,7 @@ const sendDirectMessages = async (
       // getProfile 只查得到已加好友且未封鎖的用戶
       await client.getProfile(dm.userId)
     } catch {
-      notes.push(`（${name}還沒加我好友，沒辦法私訊）`)
+      notes.push(`✉️ ${name}還沒加好友，無法私訊`)
       continue
     }
     try {
@@ -196,7 +196,7 @@ const sendDirectMessages = async (
         to: dm.userId,
         messages: [{ type: "text", text: dm.message }],
       })
-      notes.push(`（已私訊給${name}）`)
+      notes.push(`✉️ 已私訊給${name}`)
     } catch (error) {
       console.log("pushMessage error:", error)
       // 推播額度用完時 LINE 回 429：You have reached your monthly limit.
@@ -206,12 +206,12 @@ const sendDirectMessages = async (
         error.body.includes("monthly limit")
       notes.push(
         monthlyLimit
-          ? `（這個月的推播額度用完了，沒辦法私訊${name}）`
-          : `（私訊${name}失敗）`
+          ? `✉️ 本月推播額度已用完，無法私訊${name}`
+          : `✉️ 私訊${name}失敗`
       )
     }
   }
-  return notes.join("")
+  return notes
 }
 
 // 中文語速約每秒 4 字，用來估算語音長度
@@ -488,20 +488,21 @@ const handleEvent = async (
   // AI 呼叫失敗（重試後仍過載、逾時等）時不回覆
   if (!chatCompletion) return
 
-  // 先私訊再回覆，回覆附上實際的私訊結果
-  const notes = chatCompletion.directMessages?.length
+  // 先私訊再回覆；排程、私訊的實際結果以系統標記附在回覆最後一行
+  const dmNotes = chatCompletion.directMessages?.length
     ? await sendDirectMessages(
         channelId,
         source!,
         members,
         chatCompletion.directMessages
       )
-    : ""
+    : []
+  const notes = [...(chatCompletion.systemNotes || []), ...dmNotes].join("\n")
 
   // 記錄自己的回覆到 history
   await addDocument(`linebot/${channelData.channelId}/history`, {
-    // 卡片標題、私訊結果一併記錄，讓 AI 記得做過什麼
-    message: `[你(${channelData.name})的回覆] ${chatCompletion.message}${chatCompletion.cards?.length ? `（卡片：${chatCompletion.cards.map((card) => card.title).join("、")}）` : ""}${notes}`,
+    // 卡片標題、排程與私訊結果一併記錄，讓 AI 記得做過什麼
+    message: `[你(${channelData.name})的回覆] ${chatCompletion.message}${chatCompletion.cards?.length ? `（卡片：${chatCompletion.cards.map((card) => card.title).join("、")}）` : ""}${notes ? `\n${notes}` : ""}`,
     userId: "ai",
     createdAt: getTime(),
   })

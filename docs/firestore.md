@@ -68,11 +68,12 @@ migrations/{migrationId}     已執行的一次性遷移
 | chatId | 推播對象：群組（C 開頭）、多人聊天室（R 開頭）或用戶（U 開頭）ID |
 | task | 到期時交給 AI 執行的任務 |
 | runAt | 下次執行時間（毫秒） |
-| repeat | `none` 一次、`daily` 每天、`weekly` 每週 |
+| intervalMinutes | 重複間隔（分鐘），0 為只執行一次，重複時最小 5（Cloud Scheduler 檢查間隔） |
+| repeat | 舊版欄位（`none`／`daily`／`weekly`），intervalMinutes 推出前建立的排程才有，執行時仍相容 |
 | userId / displayName | 建立排程的用戶 |
 | createdAt | |
 
-由 AI 回覆的 `schedules` 欄位新增／刪除（任何人皆可，僅限同一聊天室，每個聊天室最多 20 個），增刪皆寫入 systemLogs（key 為 `schedule:add`／`schedule:delete`）。Cloud Scheduler 每 5 分鐘呼叫 `POST /schedule/run`（`X-Scheduler-Secret` 驗證），到期的排程先刪除（一次）或排定下次時間（重複）再交給 AI 執行並推播；`[Debug]` 模式的機器人不執行。
+由 AI 回覆的 `schedules` 欄位新增／刪除（任何人皆可，僅限同一聊天室，每個聊天室最多 20 個），增刪皆寫入 systemLogs（key 為 `schedule:add`／`schedule:delete`）。任務、時間、間隔皆相同的排程不重複建立；實際結果以「⏰」開頭的系統標記附在回覆最後一行。Cloud Scheduler 每 5 分鐘呼叫 `POST /schedule/run`（`X-Scheduler-Secret` 驗證），到期的排程先刪除（一次）或排定下次時間（重複）再交給 AI 執行並推播；`[Debug]` 模式的機器人不執行。
 
 ## chats/{chatId}
 

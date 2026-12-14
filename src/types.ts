@@ -60,6 +60,8 @@ export interface ReplyMessage {
   cards?: Card[]
   schedules?: ScheduleAction[]
   directMessages?: DirectMessage[]
+  // 程式產生的系統標記（例如排程結果），附在回覆最後，非 AI 輸出
+  systemNotes?: string[]
 }
 
 // AI 要私訊的群組成員，userId 須為所在群組已知成員
@@ -80,7 +82,8 @@ export interface ScheduleAction {
   id: string
   task: string
   runAt: string
-  repeat: "none" | "daily" | "weekly"
+  // 重複間隔（分鐘），0 為只執行一次
+  intervalMinutes: number
 }
 
 // linebot/{channelId}/schedules/{id}
@@ -91,7 +94,10 @@ export interface Schedule {
   task: string
   // 下次執行時間（毫秒）
   runAt: number
-  repeat: "none" | "daily" | "weekly"
+  // 重複間隔（分鐘），0 為只執行一次
+  intervalMinutes?: number
+  // 舊版欄位，intervalMinutes 推出前建立的排程才有
+  repeat?: "none" | "daily" | "weekly"
   userId: string
   displayName: string
   createdAt: number

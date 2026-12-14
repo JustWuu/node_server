@@ -7,19 +7,17 @@ import {
   deleteDocument,
   addDocument,
 } from "@/utils/useFirebase.js"
-import { chat } from "@/utils/useAi.js"
+import { chat, scheduleIntervalMinutes } from "@/utils/useAi.js"
 import { time as getTime } from "@/utils/useTime.js"
 import { buildMessages, getClientConfig } from "./linebot.js"
-
-const DAY_MS = 24 * 60 * 60 * 1000
-const intervalMs = { daily: DAY_MS, weekly: 7 * DAY_MS }
 
 /**
  * 重複排程的下次執行時間；錯過多次（例如服務停擺）時直接跳到下一個未來的時間
  */
 const nextRunAt = (schedule: Schedule, now: number) => {
+  const intervalMs = scheduleIntervalMinutes(schedule) * 60 * 1000
   let runAt = schedule.runAt
-  while (runAt <= now) runAt += intervalMs[schedule.repeat as "daily"]
+  while (runAt <= now) runAt += intervalMs
   return runAt
 }
 
@@ -81,7 +79,7 @@ export async function runDueSchedules(): Promise<{
       total++
       try {
         // 先刪除或排定下次時間再執行，執行失敗也不會在下次檢查時重複推播
-        if (schedule.repeat === "none") {
+        if (scheduleIntervalMinutes(schedule) === 0) {
           await deleteDocument(col, schedule.id)
         } else {
           await updateDocument(col, schedule.id, {
