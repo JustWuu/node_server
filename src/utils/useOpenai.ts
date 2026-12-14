@@ -35,7 +35,39 @@ let openai: OpenAI | undefined
 const getOpenai = () =>
   (openai ??= new OpenAI({
     apiKey: process.env.OPENAI_API_KEY,
+    // 與 Gemini 一致：單次 25 秒、SDK 不自動重試，改由 withRetry 統一重試一次
+    timeout: 25_000,
+    maxRetries: 0,
   }))
+
+/**
+ * 暫時性錯誤：模型過載、限流、伺服器錯誤、逾時，重試可能成功
+ */
+function isRetryableError(error: unknown): boolean {
+  const { status, name, message } = (error || {}) as {
+    status?: number
+    name?: string
+    message?: string
+  }
+  return (
+    [429, 500, 502, 503, 504].includes(status ?? 0) ||
+    /timeout|timed out/i.test(`${name} ${message}`)
+  )
+}
+
+/**
+ * 暫時性錯誤時等 1 秒重試一次，其他錯誤直接拋出
+ */
+async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn()
+  } catch (error) {
+    if (!isRetryableError(error)) throw error
+    console.log("AI 呼叫失敗，1 秒後重試：", (error as Error).message)
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    return fn()
+  }
+}
 
 /**
  * 依 AI_PROVIDER 產生符合 schema 的 JSON 字串
@@ -50,26 +82,28 @@ async function createJsonResponse(params: {
   // 僅 Gemini 使用，OpenAI 無對應設定
   safetySettings?: ChannelData["safetySettings"]
 }): Promise<string | undefined> {
-  if (aiProvider === "gemini") {
-    return geminiJsonResponse(params)
-  }
+  return withRetry(async () => {
+    if (aiProvider === "gemini") {
+      return geminiJsonResponse(params)
+    }
 
-  const response = await getOpenai().responses.create({
-    model: params.model,
-    instructions: params.instructions,
-    input: params.input,
-    tools: params.webSearch ? [{ type: "web_search" }] : undefined,
-    text: {
-      format: {
-        type: "json_schema",
-        name: params.name,
-        strict: true,
-        schema: params.schema,
+    const response = await getOpenai().responses.create({
+      model: params.model,
+      instructions: params.instructions,
+      input: params.input,
+      tools: params.webSearch ? [{ type: "web_search" }] : undefined,
+      text: {
+        format: {
+          type: "json_schema",
+          name: params.name,
+          strict: true,
+          schema: params.schema,
+        },
       },
-    },
-  })
+    })
 
-  return response.output_text?.trim()
+    return response.output_text?.trim()
+  })
 }
 
 // 圖片描述、語音轉寫都用便宜的判斷模型
@@ -84,33 +118,35 @@ export async function describeImage(
 ): Promise<string | undefined> {
   const prompt =
     "請用繁體中文詳細描述這張圖片的內容，圖中若有文字請完整寫出。只輸出描述本身。"
-  if (aiProvider === "gemini") {
-    return geminiMediaText({
-      model: mediaModel(),
-      prompt,
-      kind: "image",
-      data,
-      mimeType,
-    })
-  }
+  return withRetry(async () => {
+    if (aiProvider === "gemini") {
+      return geminiMediaText({
+        model: mediaModel(),
+        prompt,
+        kind: "image",
+        data,
+        mimeType,
+      })
+    }
 
-  const response = await getOpenai().responses.create({
-    model: mediaModel(),
-    input: [
-      {
-        role: "user",
-        content: [
-          { type: "input_text", text: prompt },
-          {
-            type: "input_image",
-            image_url: `data:${mimeType};base64,${data.toString("base64")}`,
-            detail: "auto",
-          },
-        ],
-      },
-    ],
+    const response = await getOpenai().responses.create({
+      model: mediaModel(),
+      input: [
+        {
+          role: "user",
+          content: [
+            { type: "input_text", text: prompt },
+            {
+              type: "input_image",
+              image_url: `data:${mimeType};base64,${data.toString("base64")}`,
+              detail: "auto",
+            },
+          ],
+        },
+      ],
+    })
+    return response.output_text?.trim()
   })
-  return response.output_text?.trim()
 }
 
 /**
@@ -120,23 +156,23 @@ export async function transcribeAudio(
   data: Buffer,
   mimeType: string
 ): Promise<string | undefined> {
-  let text: string | undefined
-  if (aiProvider === "gemini") {
-    text = await geminiMediaText({
-      model: mediaModel(),
-      prompt: "請將這段語音逐字轉寫成文字，只輸出轉寫內容。",
-      kind: "audio",
-      data,
-      mimeType,
-    })
-  } else {
+  const text = await withRetry(async () => {
+    if (aiProvider === "gemini") {
+      return geminiMediaText({
+        model: mediaModel(),
+        prompt: "請將這段語音逐字轉寫成文字，只輸出轉寫內容。",
+        kind: "audio",
+        data,
+        mimeType,
+      })
+    }
     // OpenAI 的 Responses API 不支援音訊輸入，改用轉寫 API
     const transcription = await getOpenai().audio.transcriptions.create({
       file: await toFile(data, "audio.m4a", { type: mimeType }),
       model: "gpt-4o-mini-transcribe",
     })
-    text = transcription.text
-  }
+    return transcription.text
+  })
   // 轉寫結果的中文字之間可能有空格（實測 Gemini 會輸出「豆 花」），會導致叫名字比對不到
   return text?.replace(/(?<=[一-鿿])\s+(?=[一-鿿])/g, "").trim()
 }
@@ -240,7 +276,7 @@ export async function chatGpt(
   message: string,
   userId: string = "",
   displayName: string = ""
-): Promise<ReplyMessage> {
+): Promise<ReplyMessage | undefined> {
   const time = date()
   const memoriesText = await getMemories(channelData.channelId)
 
@@ -478,8 +514,9 @@ export async function chatGpt(
 
     return replyMessageObject
   } catch (error: any) {
-    console.log("error:", error)
-    return { type: "text", message: "undefined" }
+    // 失敗時不回覆，由呼叫端略過
+    console.log("chatGpt error:", error)
+    return undefined
   }
 }
 

@@ -320,6 +320,8 @@ const eventHandler = async (
     source?.userId || "",
     displayName
   )
+  // AI 呼叫失敗（重試後仍過載、逾時等）時不回覆
+  if (!chatCompletion) return
 
   // 記錄自己的回覆到 history
   await addDocument(`linebot/${channelData.channelId}/history`, {
