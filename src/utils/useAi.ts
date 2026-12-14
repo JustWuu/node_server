@@ -201,6 +201,25 @@ const settingOptions: Record<
   "safetySettings.dangerous_content": safetyThresholds,
 }
 
+// 各設定的用途，提供給 AI 判斷管理員要改的是哪一個（只看欄位名稱容易誤判，例如把梗圖開關當成 image）
+const settingDescriptions: Record<string, string> = {
+  name: "機器人名字，訊息中出現時一定回覆",
+  memory: "參考最近幾筆對話紀錄",
+  mod: "[Debug] 暫停回覆，[Product] 正常運作",
+  voice: "語音回覆使用的 Azure 聲音名稱",
+  systemContent: "人格設定",
+  image: "是否允許以 DALL-E 產生全新的圖片（僅 OpenAI 模式有效）",
+  memeImages: "是否允許以 MyGO、Ave Mujica 動畫截圖梗圖回覆（梗圖功能）",
+  chatModel: "OpenAI 對話模型（設定 CHAT_MODEL 環境變數時無效）",
+  dallModel: "DALL-E 產圖模型",
+  dallSize: "DALL-E 產圖尺寸",
+  dallQuality: "DALL-E 產圖品質",
+  "safetySettings.harassment": "Gemini 騷擾內容過濾門檻",
+  "safetySettings.hate_speech": "Gemini 仇恨言論過濾門檻",
+  "safetySettings.sexually_explicit": "Gemini 色情內容過濾門檻",
+  "safetySettings.dangerous_content": "Gemini 危險內容過濾門檻",
+}
+
 /**
  * 將 AI 給的字串值轉成設定值，不合法則回傳 undefined
  */
@@ -500,7 +519,7 @@ export async function chat(
     const optionsText = Object.entries(settingOptions)
       .map(
         ([key, option]) =>
-          `${key}: ${Array.isArray(option) ? option.join(" | ") : option}`
+          `${key}（${settingDescriptions[key] || ""}）: ${Array.isArray(option) ? option.join(" | ") : option}`
       )
       .join("\n")
     settingsText = `\n\n當前用戶是管理員。只有在管理員明確要求修改機器人設定時，才透過 settings 欄位修改，否則 settings 回空陣列。\n目前設定：${JSON.stringify(currentSettings)}\n可修改的設定與允許的值（value 一律以字串表示）：\n${optionsText}`
