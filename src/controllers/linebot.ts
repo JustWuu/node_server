@@ -187,9 +187,13 @@ const reply = async (
   })
 }
 
-const eventHandler = async (
+/**
+ * onRecorded：用戶訊息寫入 history 後呼叫，讓等待中的文字訊息繼續處理
+ */
+const handleEvent = async (
   channelId: string,
-  event: webhook.Event
+  event: webhook.Event,
+  onRecorded: () => void
 ): Promise<
   messagingApi.ReplyMessageResponse | MessageAPIResponseBase | undefined
 > => {
@@ -287,12 +291,14 @@ const eventHandler = async (
   }
 
   // 記錄用戶訊息到 history
+  // 以 LINE 傳送時間排序：圖片、語音需先轉文字，處理完成的時間會晚於之後傳的文字
   await addDocument(`linebot/${channelData.channelId}/history`, {
     message: text,
     userId: event.source?.userId || "",
     aiReplied,
-    createdAt: getTime(),
+    createdAt: event.timestamp,
   })
+  onRecorded()
 
   if (!aiReplied) return
 
@@ -378,6 +384,55 @@ const eventHandler = async (
         options
       )
     }
+  }
+}
+
+// 各聊天室處理中的圖片、語音；文字等訊息需等它們寫入 history，AI 才看得到先傳的圖片
+// 僅存在本機記憶體，Cloud Run 有多台執行個體時無法互相等待
+const pendingMedia = new Map<string, Set<Promise<void>>>()
+const PENDING_MEDIA_TIMEOUT_MS = 15_000
+
+const getChatId = (source?: webhook.Source) =>
+  source?.type === "group"
+    ? source.groupId
+    : source?.type === "room"
+      ? source.roomId
+      : source?.userId
+
+const eventHandler = async (channelId: string, event: webhook.Event) => {
+  const chatId = getChatId(event.source)
+  const isMedia =
+    event.type === "message" &&
+    (event.message.type === "image" || event.message.type === "audio")
+  if (!chatId) return handleEvent(channelId, event, () => {})
+
+  if (!isMedia) {
+    const pending = [...(pendingMedia.get(chatId) || [])]
+    if (pending.length > 0) {
+      await Promise.race([
+        Promise.all(pending),
+        new Promise((resolve) => setTimeout(resolve, PENDING_MEDIA_TIMEOUT_MS)),
+      ])
+    }
+    return handleEvent(channelId, event, () => {})
+  }
+
+  // 登記在 handleEvent 之前，確保同批收到的文字訊息看得到
+  let resolveRecorded!: () => void
+  const recorded = new Promise<void>((resolve) => (resolveRecorded = resolve))
+  const chatPending = pendingMedia.get(chatId) ?? new Set()
+  chatPending.add(recorded)
+  pendingMedia.set(chatId, chatPending)
+  const finish = () => {
+    resolveRecorded()
+    chatPending.delete(recorded)
+    if (chatPending.size === 0) pendingMedia.delete(chatId)
+  }
+  try {
+    return await handleEvent(channelId, event, finish)
+  } finally {
+    // 提早結束或發生錯誤時也要放行
+    finish()
   }
 }
 
