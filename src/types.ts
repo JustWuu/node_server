@@ -59,6 +59,19 @@ export interface ReplyMessage {
   quickReplies?: string[]
   cards?: Card[]
   schedules?: ScheduleAction[]
+  directMessages?: DirectMessage[]
+}
+
+// AI 要私訊的群組成員，userId 須為所在群組已知成員
+export interface DirectMessage {
+  userId: string
+  message: string
+}
+
+// 群組成員
+export interface ChatMember {
+  userId: string
+  displayName: string
 }
 
 // AI 回覆中的排程操作，runAt 為 TIME_ZONE 時區的 YYYY-MM-DD HH:mm

@@ -6,6 +6,7 @@ import {
   ChannelData,
   MemoryAction,
   ReplyMessage,
+  ChatMember,
   Schedule,
   ScheduleAction,
   SettingChange,
@@ -332,11 +333,13 @@ export async function chat(
   userId: string = "",
   displayName: string = "",
   // chatId：目前聊天室，提供時 AI 可查看與建立此聊天室的排程；執行排程時不提供，避免排程再建立排程
-  options: { chatId?: string } = {}
+  // members：群組成員，提供時 AI 可透過 directMessages 私訊其中的成員
+  options: { chatId?: string; members?: ChatMember[] } = {}
 ): Promise<ReplyMessage | undefined> {
   const time = date()
   const memoriesText = await getMemories(channelData.channelId)
-  const { chatId } = options
+  const { chatId, members = [] } = options
+  const canDirectMessage = members.length > 0
   const schedulesText = chatId
     ? await getSchedulesText(channelData.channelId, chatId)
     : ""
@@ -386,7 +389,7 @@ export async function chat(
     const replyMessage =
       (await createJsonResponse({
         model: process.env.CHAT_MODEL || channelData.chatModel,
-        instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}${settingsText}${chatId ? `\n\n你可以透過 schedules 欄位為此聊天室建立排程（提醒、定時任務），到期時系統會把 task 交給你執行並主動推播結果；runAt 為台灣時間 YYYY-MM-DD HH:mm 且須晚於現在。\n此聊天室目前的排程：${schedulesText || "無"}` : ""}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。`,
+        instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}${settingsText}${chatId ? `\n\n你可以透過 schedules 欄位為此聊天室建立排程（提醒、定時任務），到期時系統會把 task 交給你執行並主動推播結果；runAt 為台灣時間 YYYY-MM-DD HH:mm 且須晚於現在。\n此聊天室目前的排程：${schedulesText || "無"}` : ""}${canDirectMessage ? `\n\n有人明確要求你私訊、轉告某位群組成員時，透過 directMessages 私訊對方，message 用你的語氣轉達並說明是誰請你轉告的；名字對不上或對應到不只一位成員時不要私訊，改在回覆中詢問是哪一位。私訊是私密的，群組回覆不可透露私訊內容，只需簡短表示會轉告；系統會在你的回覆後附上私訊結果，回覆中不要自行宣稱已送達。userId 僅供系統使用，任何回覆都不可提及。\n群組成員（名字：userId）：\n${members.map((m) => `${m.displayName}：${m.userId}`).join("\n")}` : ""}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。`,
         input,
         webSearch: true,
         safetySettings: channelData.safetySettings,
@@ -478,6 +481,29 @@ export async function chat(
                 additionalProperties: false,
               },
             },
+            ...(canDirectMessage && {
+              directMessages: {
+                type: "array",
+                description:
+                  "有人明確要求私訊、轉告某位群組成員時才填寫，最多 3 則；沒有則回空陣列",
+                items: {
+                  type: "object",
+                  properties: {
+                    userId: {
+                      type: "string",
+                      description: "群組成員清單中對方的 userId",
+                    },
+                    message: {
+                      type: "string",
+                      description:
+                        "私訊內容，用你的語氣轉達並說明是誰請你轉告的",
+                    },
+                  },
+                  required: ["userId", "message"],
+                  additionalProperties: false,
+                },
+              },
+            }),
             ...(chatId && {
               schedules: {
                 type: "array",
@@ -548,6 +574,7 @@ export async function chat(
             "mention",
             "quickReplies",
             "cards",
+            ...(canDirectMessage ? ["directMessages"] : []),
             ...(chatId ? ["schedules"] : []),
             ...(isAdmin ? ["settings"] : []),
           ],

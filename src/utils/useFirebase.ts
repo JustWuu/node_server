@@ -13,6 +13,7 @@ import {
   orderBy,
   limit,
   writeBatch,
+  setDoc,
 } from "firebase/firestore"
 import { generateRandomString } from "@/utils/useRandom.js"
 
@@ -182,6 +183,16 @@ export async function deleteDocument(
   }
 }
 
+/**
+ * 合併寫入doc，不存在時建立，存在時只更新傳入的欄位（巢狀物件也合併）
+ */
+export async function mergeDocument(
+  col: string,
+  document: string,
+  params: object
+): Promise<void> {
+  await setDoc(doc(db, col, document), params, { merge: true })
+}
 /**
  * 刪除整個collection下的所有document，回傳刪除筆數
  */

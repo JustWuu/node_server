@@ -1,16 +1,19 @@
 import {
   ClientConfig,
+  HTTPFetchError,
   MessageAPIResponseBase,
   messagingApi,
   webhook,
 } from "@line/bot-sdk"
-import { Card, ChannelData } from "@/types.js"
+import { deleteField } from "firebase/firestore"
+import { Card, ChannelData, ChatMember, DirectMessage } from "@/types.js"
 import { buildCardsMessage } from "@/utils/useFlex.js"
 import {
   setDocument,
   getDocument,
   updateDocument,
   addDocument,
+  mergeDocument,
 } from "@/utils/useFirebase.js"
 import {
   chat,
@@ -103,6 +106,114 @@ const messageToText = async (
   }
 }
 
+// 群組成員記錄於 linebot/{channelId}/chats/{chatId} 的 members（userId → 名字）
+// 記憶體快取已記錄的成員，避免每則訊息都查詢名字、寫入 Firestore
+const knownMembers = new Set<string>()
+
+const trackMember = async (channelId: string, source: webhook.Source) => {
+  const chatId = getChatId(source)
+  if (!chatId || !source.userId) return
+  const key = `${channelId}:${chatId}:${source.userId}`
+  if (knownMembers.has(key)) return
+  try {
+    const displayName = await getDisplayName(channelId, source)
+    if (!displayName) return
+    await mergeDocument(`linebot/${channelId}/chats`, chatId, {
+      members: { [source.userId]: displayName },
+    })
+    knownMembers.add(key)
+  } catch (error) {
+    console.log("trackMember error:", error)
+  }
+}
+
+const removeMember = async (
+  channelId: string,
+  chatId: string,
+  userId: string
+) => {
+  knownMembers.delete(`${channelId}:${chatId}:${userId}`)
+  try {
+    await updateDocument(`linebot/${channelId}/chats`, chatId, {
+      [`members.${userId}`]: deleteField(),
+    })
+  } catch (error) {
+    console.log("removeMember error:", error)
+  }
+}
+
+const getMembers = async (
+  channelId: string,
+  chatId: string
+): Promise<ChatMember[]> => {
+  const chat = await getDocument(`linebot/${channelId}/chats`, chatId)
+  return Object.entries(chat?.members || {}).map(([userId, displayName]) => ({
+    userId,
+    displayName: String(displayName),
+  }))
+}
+
+/**
+ * 私訊群組成員，回傳每則私訊的實際結果，附在群組回覆後
+ */
+const sendDirectMessages = async (
+  channelId: string,
+  source: webhook.Source,
+  members: ChatMember[],
+  directMessages: DirectMessage[]
+): Promise<string> => {
+  const client = new messagingApi.MessagingApiClient(getClientConfig(channelId))
+  const notes: string[] = []
+  for (const dm of directMessages.slice(0, 3)) {
+    // 只能私訊清單中的成員，避免 AI 編造 userId
+    const member = members.find((m) => m.userId === dm.userId)
+    if (!member) {
+      notes.push("（找不到這位群組成員，沒有私訊）")
+      continue
+    }
+    const name = member.displayName
+    try {
+      // 成員清單可能過時，確認對方仍在群組
+      if (source.type === "group") {
+        await client.getGroupMemberProfile(source.groupId, dm.userId)
+      } else if (source.type === "room") {
+        await client.getRoomMemberProfile(source.roomId, dm.userId)
+      }
+    } catch {
+      notes.push(`（${name}不在這個群組，沒辦法私訊）`)
+      await removeMember(channelId, getChatId(source)!, dm.userId)
+      continue
+    }
+    try {
+      // getProfile 只查得到已加好友且未封鎖的用戶
+      await client.getProfile(dm.userId)
+    } catch {
+      notes.push(`（${name}還沒加我好友，沒辦法私訊）`)
+      continue
+    }
+    try {
+      await client.pushMessage({
+        to: dm.userId,
+        messages: [{ type: "text", text: dm.message }],
+      })
+      notes.push(`（已私訊給${name}）`)
+    } catch (error) {
+      console.log("pushMessage error:", error)
+      // 推播額度用完時 LINE 回 429：You have reached your monthly limit.
+      const monthlyLimit =
+        error instanceof HTTPFetchError &&
+        error.status === 429 &&
+        error.body.includes("monthly limit")
+      notes.push(
+        monthlyLimit
+          ? `（這個月的推播額度用完了，沒辦法私訊${name}）`
+          : `（私訊${name}失敗）`
+      )
+    }
+  }
+  return notes.join("")
+}
+
 // 中文語速約每秒 4 字，用來估算語音長度
 const estimateSpeechDuration = (text: string) =>
   Math.max(1000, text.length * 250)
@@ -116,6 +227,8 @@ export interface ReplyOptions {
   quickReplies?: string[]
   // 多筆資訊卡片，接在主訊息後以 Flex 輪播送出
   cards?: Card[]
+  // 系統附註（例如私訊結果），文字訊息附在內文後，其他類型另送一則文字
+  notes?: string
 }
 
 /**
@@ -166,6 +279,13 @@ export const buildMessages = async (
         previewImageUrl: url,
       })
       break
+  }
+  if (options.notes) {
+    if (messages[0].type === "text" || messages[0].type === "textV2") {
+      messages[0].text += `\n${options.notes}`
+    } else {
+      messages.push({ type: "text", text: options.notes })
+    }
   }
   if (options.cards?.length) {
     const cardsMessage = await buildCardsMessage(options.cards, message)
@@ -232,12 +352,34 @@ const handleEvent = async (
     return
   }
 
+  // 成員加入、離開時更新群組成員清單
+  if (event.type === "memberJoined") {
+    for (const member of event.joined.members) {
+      await trackMember(channelId, { ...event.source!, userId: member.userId })
+    }
+    return
+  }
+  if (event.type === "memberLeft") {
+    const chatId = getChatId(event.source)
+    for (const member of event.left.members) {
+      if (chatId && member.userId) {
+        await removeMember(channelId, chatId, member.userId)
+      }
+    }
+    return
+  }
+
   if (event.type !== "message") {
     return
   }
 
   // Check if message is repliable
   if (!event.replyToken) return
+
+  // 記錄群組成員，供私訊時確認對象
+  if (event.source?.type === "group" || event.source?.type === "room") {
+    await trackMember(channelId, event.source)
+  }
 
   // Process all message related variables here.
   if (
@@ -331,21 +473,35 @@ const handleEvent = async (
   // get displayName
   const displayName = await getDisplayName(channelId, source)
 
+  // 只有群組、多人聊天室可以私訊成員
+  const chatId = getChatId(source)
+  const members = isGroup && chatId ? await getMembers(channelId, chatId) : []
+
   // start chat
   const chatCompletion = await chat(
     channelData,
     `${displayName !== "" ? `我是${displayName}，` : ""}${text}`,
     source?.userId || "",
     displayName,
-    { chatId: getChatId(source) }
+    { chatId, members }
   )
   // AI 呼叫失敗（重試後仍過載、逾時等）時不回覆
   if (!chatCompletion) return
 
+  // 先私訊再回覆，回覆附上實際的私訊結果
+  const notes = chatCompletion.directMessages?.length
+    ? await sendDirectMessages(
+        channelId,
+        source!,
+        members,
+        chatCompletion.directMessages
+      )
+    : ""
+
   // 記錄自己的回覆到 history
   await addDocument(`linebot/${channelData.channelId}/history`, {
-    // 卡片標題一併記錄，讓 AI 記得列過哪些項目
-    message: `[你(${channelData.name})的回覆] ${chatCompletion.message}${chatCompletion.cards?.length ? `（卡片：${chatCompletion.cards.map((card) => card.title).join("、")}）` : ""}`,
+    // 卡片標題、私訊結果一併記錄，讓 AI 記得做過什麼
+    message: `[你(${channelData.name})的回覆] ${chatCompletion.message}${chatCompletion.cards?.length ? `（卡片：${chatCompletion.cards.map((card) => card.title).join("、")}）` : ""}${notes}`,
     userId: "ai",
     createdAt: getTime(),
   })
@@ -360,6 +516,7 @@ const handleEvent = async (
       isGroup && chatCompletion.mention ? source?.userId : undefined,
     quickReplies: chatCompletion.quickReplies,
     cards: chatCompletion.cards,
+    notes,
   }
 
   // start reply

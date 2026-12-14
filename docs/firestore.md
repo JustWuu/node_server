@@ -9,6 +9,7 @@ linebot/{channelId}          機器人設定
 ├── memories/{id}            AI 長期記憶
 ├── users/{userId}           AI 對用戶的分析
 ├── schedules/{id}           AI 建立的排程（提醒、定時任務）
+├── chats/{chatId}           群組、多人聊天室的成員清單（私訊用）
 ├── images/{id}              DALL-E 產圖紀錄（只寫不讀）
 └── systemLogs/{id}          設定修改紀錄（只寫不讀）
 migrations/{migrationId}     已執行的一次性遷移
@@ -72,6 +73,14 @@ migrations/{migrationId}     已執行的一次性遷移
 | createdAt | |
 
 由 AI 回覆的 `schedules` 欄位新增／刪除（任何人皆可，僅限同一聊天室，每個聊天室最多 20 個），增刪皆寫入 systemLogs（key 為 `schedule:add`／`schedule:delete`）。Cloud Scheduler 每 5 分鐘呼叫 `POST /schedule/run`（`X-Scheduler-Secret` 驗證），到期的排程先刪除（一次）或排定下次時間（重複）再交給 AI 執行並推播；`[Debug]` 模式的機器人不執行。
+
+## chats/{chatId}
+
+| 欄位 | 說明 |
+| --- | --- |
+| members | `{ userId: 名字 }`，群組中說過話或加入的成員；離開群組時移除 |
+
+未認證帳號無法以 API 取得群組成員，因此由訊息與 memberJoined／memberLeft 事件累積（伺服器記憶體快取已記錄的成員，避免重複寫入）。AI 只能私訊此清單中的成員，送出前再以 getGroupMemberProfile 確認仍在群組、以 getProfile 確認為好友。
 
 ## images/{id}
 
