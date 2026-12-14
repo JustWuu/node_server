@@ -6,7 +6,6 @@ import { default as linebot1661278548Router } from "./routes/linebot_1661278548.
 // https://github.com/microsoft/TypeScript/issues/27481
 // 提到.ts檔卻要使用.js解尾的問題，是很長期的issues了
 import { default as speechRouter } from "@/routes/speech.js"
-import { default as openaiRouter } from "@/routes/openai.js"
 import { runMigrations } from "@/migrations/index.js"
 
 const app: Application = express()
@@ -16,7 +15,6 @@ app.use("/", indexRouter)
 app.use("/linebot/2000083408", linebot2000083408Router)
 app.use("/linebot/1661278548", linebot1661278548Router)
 app.use("/speech", speechRouter)
-app.use("/openai", openaiRouter)
 
 // error handler
 app.use((err: Error, req: Request, res: Response, next: NextFunction) => {

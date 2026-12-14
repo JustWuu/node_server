@@ -90,7 +90,8 @@ const settingOptions: Record<
 > = {
   name: "string",
   memory: "number",
-  mod: ["[Product]", "[Debug]", "[System]"],
+  // 切到 [Debug] 後 AI 不會再被呼叫，只能用 Debug End 指令切回
+  mod: ["[Product]", "[Debug]"],
   voice: "string",
   systemContent: "string",
   image: "boolean",

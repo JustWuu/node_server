@@ -20,7 +20,7 @@ migrations/{migrationId}     已執行的一次性遷移
 | channelId | string | 與文件 ID 相同，不可修改 |
 | name | string | 機器人名稱，訊息中出現時一定回覆 |
 | memory | number | 讀取 history 的筆數 |
-| mod | `[Product]` \| `[Debug]` \| `[System]` | 狀態，`[Debug]` 不回覆，`[System]` 時下一則管理員訊息成為 systemContent |
+| mod | `[Product]` \| `[Debug]` | 狀態，`[Debug]` 不呼叫 AI，只能用 `Debug End` 指令切回 |
 | voice | string | Azure 語音名稱 |
 | systemContent | string | AI 人格設定 |
 | image | boolean | 是否允許產圖 |
@@ -91,3 +91,4 @@ migrations/{migrationId}     已執行的一次性遷移
 - `messages` 子集合：原本存 AI 原始 JSON 輸出並作為上下文，與 history 重複，已停用並由遷移 001 刪除
 - `randomReply`、`randomReplyMax`、`randomReplyMin`：舊的隨機回覆功能
 - `mod: [Message]`：沒有任何處理邏輯，已移除
+- `mod: [System]`（`System Set` 指令）：改由管理員請 AI 修改 systemContent，並記錄於 systemLogs

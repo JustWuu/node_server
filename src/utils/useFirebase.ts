@@ -77,7 +77,6 @@ export async function setDocument(
   params: object
 ): Promise<any> {
   try {
-    const logID = generateRandomString(10)
     await runTransaction(db, async (transaction) => {
       const sfDoc = await transaction.get(doc(db, col, document))
       if (sfDoc.exists()) {
@@ -149,7 +148,6 @@ export async function deleteDocument(
   document: string
 ): Promise<any> {
   try {
-    const memberlogID = generateRandomString(10)
     await runTransaction(db, async (transaction) => {
       transaction.delete(doc(db, col, document))
     })

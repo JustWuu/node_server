@@ -124,18 +124,6 @@ const eventHandler = async (
           "UID Correct! Now [Product]"
         )
       }
-      case "System Set": {
-        if (channelData.mod == "[Debug]") {
-          await updateDocument("linebot", channelId, { mod: "[System]" })
-          return reply(
-            channelData,
-            event.replyToken,
-            "UID Correct! Now [System]"
-          )
-        } else {
-          break
-        }
-      }
       case "Console Config": {
         return reply(
           channelData,
@@ -147,7 +135,7 @@ const eventHandler = async (
             語音: channelData.voice,
             人格: `${channelData.systemContent.replace(/<[^>]*>/g, "").slice(0, 20)}...`,
             記憶: channelData.memory,
-            AI模式: channelData.chatModel,
+            AI模式: process.env.CHAT_MODEL || channelData.chatModel,
             圖片生成: channelData.image,
             生成模式: channelData.dallModel,
             生成細緻: channelData.dallQuality,
@@ -159,15 +147,6 @@ const eventHandler = async (
         break
       }
     }
-  }
-
-  // set system
-  if (channelData.mod == "[System]") {
-    await updateDocument("linebot", channelId, {
-      mod: "[Debug]",
-      systemContent: event.message.text,
-    })
-    return reply(channelData, event.replyToken, `[System Set] End, Now [Debug]`)
   }
 
   // 判斷是否需要回復
