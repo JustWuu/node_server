@@ -8,6 +8,19 @@ const getAi = () =>
     apiKey: process.env.GEMINI_API_KEY,
   }))
 
+// 單次呼叫上限，避免 Gemini 卡住時 webhook 請求一直掛著
+const TIMEOUT_MS = 25_000
+
+/**
+ * 降低思考等級：思考會拉長回應時間，且思考 token 依輸出單價計費
+ * Gemini 2.5 不接受 thinking_level，gemini-3.8 不接受 minimal（只能設 low）
+ */
+function thinkingLevel(model: string): "minimal" | "low" | undefined {
+  if (model.startsWith("gemini-2.5")) return undefined
+  if (model.startsWith("gemini-3.8")) return "low"
+  return "minimal"
+}
+
 /**
  * 以 Gemini Interactions API 產生符合 schema 的 JSON 字串
  */
@@ -23,22 +36,32 @@ export async function geminiJsonResponse(params: {
     ([type, threshold]) => ({ type, threshold: threshold! })
   )
 
-  const interaction = await getAi().interactions.create({
-    model: params.model,
-    system_instruction: params.instructions,
-    input: params.input.map((item) => ({
-      type: item.role === "user" ? "user_input" : "model_output",
-      content: [{ type: "text", text: item.content }],
-    })),
-    tools: params.webSearch ? [{ type: "google_search" }] : undefined,
-    response_format: {
-      type: "text",
-      mime_type: "application/json",
-      schema: params.schema,
+  const level = thinkingLevel(params.model)
+  const startedAt = Date.now()
+  const interaction = await getAi().interactions.create(
+    {
+      model: params.model,
+      system_instruction: params.instructions,
+      input: params.input.map((item) => ({
+        type: item.role === "user" ? "user_input" : "model_output",
+        content: [{ type: "text", text: item.content }],
+      })),
+      tools: params.webSearch ? [{ type: "google_search" }] : undefined,
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema: params.schema,
+      },
+      safety_settings: safetySettings.length > 0 ? safetySettings : undefined,
+      generation_config: level ? { thinking_level: level } : undefined,
+      store: false,
     },
-    safety_settings: safetySettings.length > 0 ? safetySettings : undefined,
-    store: false,
-  })
+    // 不重試：模型過載（503）時 SDK 預設會退避重試，實測會拖到數分鐘才回應
+    { timeout_ms: TIMEOUT_MS, retries: { strategy: "none" } }
+  )
+  console.log(
+    `gemini ${params.model} ${Date.now() - startedAt}ms${params.webSearch ? " (搜尋)" : ""}`
+  )
 
   return interaction.output_text?.trim()
 }
