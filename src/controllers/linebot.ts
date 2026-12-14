@@ -160,6 +160,34 @@ const getMembers = (chatDoc?: {
 
 // 梗圖冷卻：同一聊天室 30 分鐘內最多用一次，避免太常使用（僅存於記憶體）
 const MEME_COOLDOWN_MS = 30 * 60 * 1000
+
+// 明確要梗圖：訊息含關鍵字時由程式直接搜尋台詞回覆，不經 AI 判斷（AI 容易被前面的話題帶偏），也不受冷卻限制
+const MEME_REQUEST = /梗圖|mygo|mujica/i
+// 去掉名字、關鍵字與請求用語，剩下的當作要找的台詞，例如「mygo的是又怎樣」→「是又怎樣」
+const memeQuery = (text: string, botName: string) =>
+  text
+    .replace(botName, " ")
+    .replace(
+      /梗圖|ave\s*mujica|mujica|mygo|給我|我要|我想要|幫我|傳|來一張|一張|圖片|的/gi,
+      " "
+    )
+    .replace(/[\s，。！？!?、,.]+/g, " ")
+    .trim()
+
+/**
+ * 依明確要求挑出梗圖：有指定台詞就模糊搜尋，沒有就從隨機梗圖中挑
+ */
+const findRequestedMeme = async (text: string, botName: string) => {
+  // 剩不到 2 個字（例如「傳個梗圖」剩「個」）視為沒有指定台詞
+  const rest = memeQuery(text, botName)
+  const query = rest.length >= 2 ? rest : ""
+  const found = query ? await searchMemes([query]) : []
+  const candidates = found.length > 0 ? found : await sampleMemes()
+  // 挑選失敗（例如 AI 過載）時直接用第一張，明確要求一定要有圖
+  return (
+    (await pickMeme(text, query ? [query] : [], candidates)) ?? candidates[0]
+  )
+}
 const lastMemeAt = new Map<string, number>()
 
 // 被要求安靜的分鐘數，依 24 小時內第幾次被要求遞增
@@ -504,9 +532,13 @@ const handleEvent = async (
   const callName = text.indexOf(channelData.name) >= 0
   let aiReplied = false
   let quietRequested = false
+  const memeRequested =
+    !!channelData.memeImages &&
+    channelData.mod !== "[Debug]" &&
+    MEME_REQUEST.test(text)
 
   if (channelData.mod !== "[Debug]") {
-    if (callName) {
+    if (callName || memeRequested) {
       aiReplied = true
     } else if (!muted) {
       // 安靜期間不主動插話；被要求安靜時簡短回一句表示收到
@@ -532,6 +564,19 @@ const handleEvent = async (
   onRecorded()
 
   if (!aiReplied) return
+
+  // 明確要梗圖：直接以程式挑圖回覆，不呼叫對話 AI
+  if (memeRequested) {
+    const meme = await findRequestedMeme(text, channelData.name)
+    if (meme) {
+      await addDocument(`linebot/${channelData.channelId}/history`, {
+        message: `[你(${channelData.name})的回覆] （傳了梗圖「${meme.caption}」）`,
+        userId: "ai",
+        createdAt: getTime(),
+      })
+      return reply(channelData, event.replyToken, meme.url, "meme")
+    }
+  }
 
   // 一對一聊天顯示讀取中動畫（LINE 不支援群組）
   if (source?.type === "user" && source.userId) {
