@@ -80,6 +80,9 @@ migrations/{migrationId}     已執行的一次性遷移
 | 欄位 | 說明 |
 | --- | --- |
 | members | `{ userId: 名字 }`，群組中說過話或加入的成員；離開群組時移除 |
+| mute | 被要求安靜的狀態：`until` 安靜到何時（毫秒）、`level` 24 小時內第幾次、`lastMutedAt`、`timid` 安靜結束後第一次插話是否要小心詢問 |
+
+安靜時間依 `level` 為 10、30、60、120 分鐘，距上次被要求超過 24 小時則從頭計算。安靜期間不主動插話（不呼叫 shouldReply），被叫名字時仍正常回答，對方允許後解除。
 
 未認證帳號無法以 API 取得群組成員，因此由訊息與 memberJoined／memberLeft 事件累積（伺服器記憶體快取已記錄的成員，避免重複寫入）。AI 只能私訊此清單中的成員，送出前再以 getGroupMemberProfile 確認仍在群組、以 getProfile 確認為好友。
 

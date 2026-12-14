@@ -6,7 +6,13 @@ import {
   webhook,
 } from "@line/bot-sdk"
 import { deleteField } from "firebase/firestore"
-import { Card, ChannelData, ChatMember, DirectMessage } from "@/types.js"
+import {
+  Card,
+  ChannelData,
+  ChatMember,
+  DirectMessage,
+  MuteState,
+} from "@/types.js"
 import { buildCardsMessage } from "@/utils/useFlex.js"
 import {
   setDocument,
@@ -142,16 +148,47 @@ const removeMember = async (
   }
 }
 
-const getMembers = async (
-  channelId: string,
-  chatId: string
-): Promise<ChatMember[]> => {
-  const chat = await getDocument(`linebot/${channelId}/chats`, chatId)
-  return Object.entries(chat?.members || {}).map(([userId, displayName]) => ({
+const getMembers = (chatDoc?: {
+  members?: Record<string, string>
+}): ChatMember[] =>
+  Object.entries(chatDoc?.members || {}).map(([userId, displayName]) => ({
     userId,
     displayName: String(displayName),
   }))
+
+// 被要求安靜的分鐘數，依 24 小時內第幾次被要求遞增
+const MUTE_MINUTES = [10, 30, 60, 120]
+const MUTE_RESET_MS = 24 * 60 * 60 * 1000
+
+/**
+ * 進入安靜：24 小時內再次被要求時比上次更久
+ */
+const applyMute = async (
+  channelId: string,
+  chatId: string,
+  prev?: MuteState
+) => {
+  const now = Date.now()
+  const level =
+    prev && now - prev.lastMutedAt < MUTE_RESET_MS ? prev.level + 1 : 1
+  const minutes = MUTE_MINUTES[Math.min(level, MUTE_MINUTES.length) - 1]!
+  const mute: MuteState = {
+    until: now + minutes * 60 * 1000,
+    level,
+    lastMutedAt: now,
+    timid: true,
+  }
+  await mergeDocument(`linebot/${channelId}/chats`, chatId, { mute })
 }
+
+/**
+ * 更新安靜狀態的部分欄位（解除安靜、結束小心詢問）
+ */
+const updateMute = (
+  channelId: string,
+  chatId: string,
+  fields: Partial<MuteState>
+) => mergeDocument(`linebot/${channelId}/chats`, chatId, { mute: fields })
 
 /**
  * 私訊群組成員，回傳每則私訊的實際結果，附在群組回覆後
@@ -432,15 +469,30 @@ const handleEvent = async (
   )
   if (!text) return
 
+  const source = event.source
+  const isGroup = source?.type === "group" || source?.type === "room"
+  const chatId = getChatId(source)
+  // 群組的成員清單與安靜狀態存在同一份文件
+  const chatDoc =
+    isGroup && chatId
+      ? await getDocument(`linebot/${channelId}/chats`, chatId)
+      : undefined
+  const mute: MuteState | undefined = chatDoc?.mute
+  const muted = !!mute && mute.until > Date.now()
+
   // 判斷是否需要回復
   const callName = text.indexOf(channelData.name) >= 0
   let aiReplied = false
+  let quietRequested = false
 
   if (channelData.mod !== "[Debug]") {
     if (callName) {
       aiReplied = true
-    } else {
-      aiReplied = await shouldReply(channelData, text)
+    } else if (!muted) {
+      // 安靜期間不主動插話；被要求安靜時簡短回一句表示收到
+      const result = await shouldReply(channelData, text)
+      quietRequested = isGroup && result.quiet
+      aiReplied = result.reply || quietRequested
     }
   }
 
@@ -455,9 +507,6 @@ const handleEvent = async (
   onRecorded()
 
   if (!aiReplied) return
-
-  const source = event.source
-  const isGroup = source?.type === "group" || source?.type === "room"
 
   // 一對一聊天顯示讀取中動畫（LINE 不支援群組）
   if (source?.type === "user" && source.userId) {
@@ -474,8 +523,14 @@ const handleEvent = async (
   const displayName = await getDisplayName(channelId, source)
 
   // 只有群組、多人聊天室可以私訊成員
-  const chatId = getChatId(source)
-  const members = isGroup && chatId ? await getMembers(channelId, chatId) : []
+  const members = getMembers(chatDoc)
+
+  // 被要求安靜時只簡短回應；安靜結束後第一次主動插話要小心詢問
+  const hint = quietRequested
+    ? "有人要求你安靜，muteAction 填 mute，只用你的語氣簡短回一句表示收到（10 字以內）。"
+    : !callName && mute?.timid && !muted
+      ? "你剛結束一段被要求安靜的時間，這次是你主動開口：請先小心、怯生生地詢問大家現在可以說話了嗎，不要直接長篇發言。"
+      : undefined
 
   // start chat
   const chatCompletion = await chat(
@@ -483,10 +538,26 @@ const handleEvent = async (
     `${displayName !== "" ? `我是${displayName}，` : ""}${text}`,
     source?.userId || "",
     displayName,
-    { chatId, members }
+    { chatId, members, mutedUntil: muted ? mute!.until : undefined, hint }
   )
   // AI 呼叫失敗（重試後仍過載、逾時等）時不回覆
   if (!chatCompletion) return
+
+  // 更新安靜狀態
+  if (isGroup && chatId) {
+    try {
+      if (quietRequested || chatCompletion.muteAction === "mute") {
+        await applyMute(channelId, chatId, mute)
+      } else if (muted && chatCompletion.muteAction === "unmute") {
+        await updateMute(channelId, chatId, { until: 0, timid: false })
+      } else if (mute?.timid && !muted) {
+        // 安靜結束後已開口，之後恢復正常語氣
+        await updateMute(channelId, chatId, { timid: false })
+      }
+    } catch (error) {
+      console.log("mute error:", error)
+    }
+  }
 
   // 先私訊再回覆；排程、私訊的實際結果以系統標記附在回覆最後一行
   const dmNotes = chatCompletion.directMessages?.length

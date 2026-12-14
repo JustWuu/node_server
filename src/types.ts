@@ -62,6 +62,19 @@ export interface ReplyMessage {
   directMessages?: DirectMessage[]
   // 程式產生的系統標記（例如排程結果），附在回覆最後，非 AI 輸出
   systemNotes?: string[]
+  // 使用者要求安靜（mute）或允許恢復說話（unmute）
+  muteAction?: "none" | "mute" | "unmute"
+}
+
+// linebot/{channelId}/chats/{chatId} 的 mute：被要求安靜的狀態
+export interface MuteState {
+  // 安靜到此時間（毫秒），之前不主動插話
+  until: number
+  // 24 小時內被要求安靜的次數，決定下次安靜多久
+  level: number
+  lastMutedAt: number
+  // 安靜結束後第一次主動插話時，要小心詢問能不能說話
+  timid: boolean
 }
 
 // AI 要私訊的群組成員，userId 須為所在群組已知成員

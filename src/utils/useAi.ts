@@ -439,11 +439,20 @@ export async function chat(
   displayName: string = "",
   // chatId：目前聊天室，提供時 AI 可查看與建立此聊天室的排程；執行排程時不提供，避免排程再建立排程
   // members：群組成員，提供時 AI 可透過 directMessages 私訊其中的成員
-  options: { chatId?: string; members?: ChatMember[] } = {}
+  // mutedUntil：此聊天室被要求安靜到何時；hint：本次回覆的額外指示（例如安靜結束後小心詢問）
+  options: {
+    chatId?: string
+    members?: ChatMember[]
+    mutedUntil?: number
+    hint?: string
+  } = {}
 ): Promise<ReplyMessage | undefined> {
   const time = date()
   const memoriesText = await getMemories(channelData.channelId)
-  const { chatId, members = [] } = options
+  const { chatId, members = [], mutedUntil, hint } = options
+  const muteText = chatId
+    ? `\n\n有人明確要求你安靜、閉嘴或不要插話時，muteAction 填 mute，並只用你的語氣簡短回一句表示收到（10 字以內）。${mutedUntil ? `你目前被要求安靜到 ${formatLocalTime(mutedUntil, "HH:mm")}，期間只是不主動插話；這次是有人直接叫你，請正常回答對方。若對方表示你可以說話了，muteAction 填 unmute；只有對方再次要求你安靜時才填 mute。` : ""}其他情況 muteAction 填 none。`
+    : ""
   const canDirectMessage = members.length > 0
   const schedulesText = chatId
     ? await getSchedulesText(channelData.channelId, chatId)
@@ -494,7 +503,7 @@ export async function chat(
     const replyMessage =
       (await createJsonResponse({
         model: process.env.CHAT_MODEL || channelData.chatModel,
-        instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}${settingsText}${chatId ? `\n\n你可以透過 schedules 欄位為此聊天室建立排程（提醒、定時任務），到期時系統會把 task 交給你執行並主動推播結果；runAt 為台灣時間 YYYY-MM-DD HH:mm 且須晚於現在；可設定任意重複間隔（最短 ${MIN_INTERVAL_MINUTES} 分鐘），要求的間隔更短時不要建立，並在回覆中說明最短只能每 ${MIN_INTERVAL_MINUTES} 分鐘，不可自行改成其他時間。系統會在你的回覆後附上排程結果，回覆中不要提到系統、程式、欄位等技術用語。\n此聊天室目前的排程：${schedulesText || "無"}` : ""}${canDirectMessage ? `\n\n有人明確要求你私訊、轉告某位群組成員時，透過 directMessages 私訊對方，message 用你的語氣轉達並說明是誰請你轉告的；名字對不上或對應到不只一位成員時不要私訊，改在回覆中詢問是哪一位。私訊是私密的，群組回覆不可透露私訊內容，只需簡短表示會轉告；系統會在你的回覆後附上私訊結果，回覆中不要自行宣稱已送達。userId 僅供系統使用，任何回覆都不可提及。\n群組成員（名字：userId）：\n${members.map((m) => `${m.displayName}：${m.userId}`).join("\n")}` : ""}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。`,
+        instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}${settingsText}${chatId ? `\n\n你可以透過 schedules 欄位為此聊天室建立排程（提醒、定時任務），到期時系統會把 task 交給你執行並主動推播結果；runAt 為台灣時間 YYYY-MM-DD HH:mm 且須晚於現在；可設定任意重複間隔（最短 ${MIN_INTERVAL_MINUTES} 分鐘），要求的間隔更短時不要建立，並在回覆中說明最短只能每 ${MIN_INTERVAL_MINUTES} 分鐘，不可自行改成其他時間。系統會在你的回覆後附上排程結果，回覆中不要提到系統、程式、欄位等技術用語。\n此聊天室目前的排程：${schedulesText || "無"}` : ""}${canDirectMessage ? `\n\n有人明確要求你私訊、轉告某位群組成員時，透過 directMessages 私訊對方，message 用你的語氣轉達並說明是誰請你轉告的；名字對不上或對應到不只一位成員時不要私訊，改在回覆中詢問是哪一位。私訊是私密的，群組回覆不可透露私訊內容，只需簡短表示會轉告；系統會在你的回覆後附上私訊結果，回覆中不要自行宣稱已送達。userId 僅供系統使用，任何回覆都不可提及。\n群組成員（名字：userId）：\n${members.map((m) => `${m.displayName}：${m.userId}`).join("\n")}` : ""}${muteText}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。${hint ? `\n\n${hint}` : ""}`,
         input,
         webSearch: true,
         safetySettings: channelData.safetySettings,
@@ -586,6 +595,14 @@ export async function chat(
                 additionalProperties: false,
               },
             },
+            ...(chatId && {
+              muteAction: {
+                type: "string",
+                enum: ["none", "mute", "unmute"],
+                description:
+                  "mute：有人要求你安靜；unmute：你被要求安靜中，有人表示你可以說話了；其他為 none",
+              },
+            }),
             ...(canDirectMessage && {
               directMessages: {
                 type: "array",
@@ -684,6 +701,7 @@ export async function chat(
             "mention",
             "quickReplies",
             "cards",
+            ...(chatId ? ["muteAction"] : []),
             ...(canDirectMessage ? ["directMessages"] : []),
             ...(chatId ? ["schedules"] : []),
             ...(isAdmin ? ["settings"] : []),
@@ -801,10 +819,13 @@ async function processMemories(
   }
 }
 
+/**
+ * 判斷是否需要回覆，quiet 表示使用者希望你安靜（閉嘴、別插話）
+ */
 export async function shouldReply(
   channelData: ChannelData,
   currentMessage: string = ""
-): Promise<boolean> {
+): Promise<{ reply: boolean; quiet: boolean }> {
   try {
     const channelHistory = await getLinebotMessageCollection(
       `linebot/${channelData.channelId}/history`,
@@ -830,7 +851,8 @@ export async function shouldReply(
           - 僅有貼圖（若無法解析）。
           - 完全無意義的亂碼。
           - 明顯不是在跟你說話的訊息（如：完全不相關的話題，或是明確在對其他人說話）。
-        注意：即使訊息很短（如 "Don't"），只要它帶有強烈情緒或是在接你的話，就應該回覆。`,
+        注意：即使訊息很短（如 "Don't"），只要它帶有強烈情緒或是在接你的話，就應該回覆。
+        另外判斷最後一則訊息是否在要求你安靜（例如閉嘴、好吵、不要插話、先別說話），是則 quiet 為 true。`,
       input: [
         {
           role: "user",
@@ -845,23 +867,27 @@ export async function shouldReply(
             type: "boolean",
             description: "是否需要回覆，true 代表需要，false 代表不需要",
           },
+          quiet: {
+            type: "boolean",
+            description: "最後一則訊息是否在要求你安靜、閉嘴或不要插話",
+          },
         },
-        required: ["reply"],
+        required: ["reply", "quiet"],
         additionalProperties: false,
       },
     })
 
-    const result = JSON.parse(responseText || '{"reply":false}')
+    const result = JSON.parse(responseText || '{"reply":false,"quiet":false}')
 
     // 如果 AI 說不回，但我希望他有 10% 的機率主動插話（增加活潑度）
     if (!result.reply && Math.random() < 0.1) {
-      return true
+      return { reply: true, quiet: !!result.quiet }
     }
 
-    return result.reply
+    return { reply: !!result.reply, quiet: !!result.quiet }
   } catch (error: any) {
     console.log("shouldReply error:", error)
-    return false
+    return { reply: false, quiet: false }
   }
 }
 
