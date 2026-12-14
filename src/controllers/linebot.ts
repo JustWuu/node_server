@@ -14,7 +14,7 @@ import {
   MuteState,
 } from "@/types.js"
 import { buildCardsMessage } from "@/utils/useFlex.js"
-import { searchMemes } from "@/utils/useMemes.js"
+import { searchMemes, sampleMemes } from "@/utils/useMemes.js"
 import {
   setDocument,
   getDocument,
@@ -597,12 +597,17 @@ const handleEvent = async (
   const notes = [...(chatCompletion.systemNotes || []), ...dmNotes].join("\n")
 
   // AI 想用梗圖時搜尋台詞並挑選；找不到合適的就改回文字
-  const meme = chatCompletion.memeKeywords?.length
-    ? await pickMeme(
-        chatCompletion.message,
-        await searchMemes(chatCompletion.memeKeywords)
-      )
-    : undefined
+  const memeKeywords = chatCompletion.memeKeywords || []
+  let memeCandidates =
+    memeKeywords.length > 0 ? await searchMemes(memeKeywords) : []
+  // 關鍵詞搜尋不到台詞時，改從隨機抽出的梗圖中挑一張（AI 已決定要用梗圖）
+  if (memeKeywords.length > 0 && memeCandidates.length === 0) {
+    memeCandidates = await sampleMemes()
+  }
+  const meme =
+    memeKeywords.length > 0
+      ? await pickMeme(text, memeKeywords, memeCandidates)
+      : undefined
   if (meme && chatId) lastMemeAt.set(chatId, Date.now())
 
   // 記錄自己的回覆到 history

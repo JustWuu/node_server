@@ -55,7 +55,23 @@ async function getMemes(): Promise<Meme[]> {
 }
 
 /**
- * 以關鍵詞搜尋台詞，依符合的關鍵詞數量排序，回傳前 limit 張
+ * 隨機抽出 n 張，關鍵詞搜尋不到時讓 AI 從中挑選
+ */
+export async function sampleMemes(n = 30): Promise<Meme[]> {
+  const all = [...(await getMemes())]
+  for (let i = all.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[all[i], all[j]] = [all[j]!, all[i]!]
+  }
+  return all.slice(0, n)
+}
+
+// 兩字一組的片段，用於模糊比對（AI 寫的台詞常與原文差一兩個字，例如「這又怎樣」與「是又怎樣」）
+const bigrams = (text: string) =>
+  [...text].slice(0, -1).map((char, i) => char + text[i + 1])
+
+/**
+ * 以關鍵詞模糊搜尋台詞，依相同片段數排序（完全相同的台詞最前面），回傳前 limit 張
  */
 export async function searchMemes(
   keywords: string[],
@@ -63,12 +79,14 @@ export async function searchMemes(
 ): Promise<Meme[]> {
   const words = keywords.map((k) => k.trim()).filter(Boolean)
   if (words.length === 0) return []
+  const wordBigrams = words.flatMap(bigrams)
   return (await getMemes())
     .map((meme) => ({
       meme,
-      score: words.filter(
-        (w) => meme.caption.includes(w) || w.includes(meme.caption)
-      ).length,
+      score:
+        (words.includes(meme.caption) ? 100 : 0) +
+        words.filter((w) => meme.caption.includes(w)).length * 10 +
+        wordBigrams.filter((b) => meme.caption.includes(b)).length,
     }))
     .filter(({ score }) => score > 0)
     .sort((a, b) => b.score - a.score)

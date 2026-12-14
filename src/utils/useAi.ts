@@ -474,7 +474,7 @@ export async function chat(
   const memoriesText = await getMemories(channelData.channelId)
   const { chatId, members = [], mutedUntil, hint, allowMeme } = options
   const memeText = allowMeme
-    ? "\n\n你可以偶爾改用 MyGO、Ave Mujica 的動畫截圖梗圖回覆（只送圖、不送文字），只在梗圖明顯比文字更生動貼切時才用，大多數時候都不要用；要用時在 memeKeywords 填 1～3 個想表達的台詞或關鍵詞（例如「已經結束了」「為什麼」「好耶」），message 仍需填寫你想表達的意思。"
+    ? "\n\n你可以改用 MyGO、Ave Mujica 的動畫截圖梗圖回覆（只送圖、不送文字）：你想說的話很適合用某句動畫台詞表達、或用梗圖回應更生動有趣時就可以用；有人要求你傳梗圖、圖片或某句台詞時一定要用；一般問答、查資料或需要完整說明時不要用。要用時在 memeKeywords 填 1～3 個想表達的台詞或關鍵詞（例如「已經結束了」「為什麼」「好耶」；對方指定台詞時填該台詞原文；沒有指定時依對話情境填想表達的情緒或台詞，不要填「梗圖」「圖片」或人名），message 仍需填寫你想表達的意思。"
     : ""
   const muteText = chatId
     ? `\n\n有人明確要求你安靜、閉嘴或不要插話時，muteAction 填 mute，並只用你的語氣簡短回一句表示收到（10 字以內）。${mutedUntil ? `你目前被要求安靜到 ${formatLocalTime(mutedUntil, "HH:mm")}，期間只是不主動插話；這次是有人直接叫你，請正常回答對方。若對方表示你可以說話了，muteAction 填 unmute；只有對方再次要求你安靜時才填 mute。` : ""}其他情況 muteAction 填 none。`
@@ -598,7 +598,7 @@ export async function chat(
             cards: {
               type: "array",
               description:
-                "需要列出 2 筆以上的資訊時（例如店家、新聞、行程、商品）以卡片呈現，最多 5 張，message 則簡短帶出卡片內容；一般聊天回空陣列",
+                "需要列出 2 筆以上的資訊時（例如店家、新聞、行程、商品）以卡片呈現，最多 5 張，message 則簡短帶出卡片內容；卡片只用來列資訊，不可用來傳圖片或梗圖；一般聊天回空陣列",
               items: {
                 type: "object",
                 properties: {
@@ -633,7 +633,7 @@ export async function chat(
               memeKeywords: {
                 type: "array",
                 description:
-                  "以梗圖回覆時要表達的 1～3 個台詞或關鍵詞，大多數時候回空陣列",
+                  "以梗圖回覆時要表達的 1～3 個台詞或關鍵詞，不用梗圖時回空陣列",
                 items: { type: "string" },
               },
             }),
@@ -927,22 +927,27 @@ export async function shouldReply(
 }
 
 /**
- * 從候選梗圖中挑出最符合想表達意思的一張，找不到合適的回傳 undefined
+ * 從候選梗圖中挑出最符合想表達意思的一張
+ * AI 已決定以梗圖回覆（回覆文字不會送出），因此一定挑一張，避免說要給圖卻沒有圖
  */
 export async function pickMeme(
-  intent: string,
+  userMessage: string,
+  keywords: string[],
   candidates: Meme[]
 ): Promise<Meme | undefined> {
   if (candidates.length <= 1) return candidates[0]
+  // 與關鍵詞完全相同的台詞直接採用（例如指定「是又怎樣」）
+  const exact = candidates.find((c) => keywords.includes(c.caption))
+  if (exact) return exact
   try {
     const responseText = await createJsonResponse({
       model: process.env.REPLY_CHECK_MODEL || "gpt-4.1-nano",
       instructions:
-        "你要從動畫截圖的台詞清單中，挑出最適合用來表達指定意思的一張梗圖；都不適合時 index 填 -1。",
+        "你要從動畫截圖的台詞清單中，挑出最適合回應用戶訊息、最符合關鍵詞的一張梗圖；優先選擇與關鍵詞相同或意思相近的台詞，沒有相近的就挑情緒最接近的，一定要挑一張。",
       input: [
         {
           role: "user",
-          content: `想表達的意思：${intent}\n\n候選台詞：\n${candidates.map((c, i) => `${i}. ${c.caption}`).join("\n")}`,
+          content: `用戶訊息：${userMessage}\n關鍵詞：${keywords.join("、")}\n\n候選台詞：\n${candidates.map((c, i) => `${i}. ${c.caption}`).join("\n")}`,
         },
       ],
       name: "pick_meme",
@@ -951,15 +956,15 @@ export async function pickMeme(
         properties: {
           index: {
             type: "integer",
-            description: "選中的候選編號，-1 表示都不適合",
+            description: "選中的候選編號",
           },
         },
         required: ["index"],
         additionalProperties: false,
       },
     })
-    const { index } = JSON.parse(responseText || '{"index":-1}')
-    return candidates[index]
+    const { index } = JSON.parse(responseText || '{"index":0}')
+    return candidates[index] ?? candidates[0]
   } catch (error) {
     console.log("pickMeme error:", error)
     return undefined
