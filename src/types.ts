@@ -121,9 +121,9 @@ export interface Schedule {
 }
 
 // 多筆資訊以 Flex 輪播呈現，沒有的欄位為空字串
+// 不由 AI 提供連結：AI 會把搜尋來源網址配錯卡片，連結改由程式以標題產生 Google 搜尋網址
 export interface Card {
   title: string
   description: string
-  url: string
   imageUrl: string
 }

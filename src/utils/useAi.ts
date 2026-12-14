@@ -614,17 +614,13 @@ export async function chat(
                     type: "string",
                     description: "簡短說明，60 字以內",
                   },
-                  url: {
-                    type: "string",
-                    description: "相關網頁的 https 連結，沒有則填空字串",
-                  },
                   imageUrl: {
                     type: "string",
                     description:
                       "搜尋結果中實際存在的 https 圖片連結（jpg、png），不確定時填空字串，禁止自行編造",
                   },
                 },
-                required: ["title", "description", "url", "imageUrl"],
+                required: ["title", "description", "imageUrl"],
                 additionalProperties: false,
               },
             },

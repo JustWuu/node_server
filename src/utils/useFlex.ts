@@ -54,7 +54,13 @@ export async function buildCardsMessage(
 
   // LINE 限制：圖片網址 2000 字、按鈕網址 1000 字
   const imageUrls = validCards.map((card) => toHttpsUrl(card.imageUrl, 2000))
-  const linkUrls = validCards.map((card) => toHttpsUrl(card.url, 1000))
+  // 「查看」按鈕連到 Google 搜尋卡片標題：AI 填的網址常配錯卡片，搜尋結果的轉址連結也會過期
+  const linkUrls = validCards.map((card) =>
+    toHttpsUrl(
+      `https://www.google.com/search?${new URLSearchParams({ q: card.title })}`,
+      1000
+    )
+  )
   // 同時驗證所有圖片，避免逐一等待
   const imageOk = await Promise.all(imageUrls.map(isUsableImage))
 
