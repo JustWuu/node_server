@@ -11,18 +11,31 @@ import {
   updateDocument,
   addDocument,
 } from "@/utils/useFirebase.js"
-import { chatGpt, dallE, shouldReply } from "@/utils/useOpenai.js"
+import {
+  chatGpt,
+  dallE,
+  shouldReply,
+  describeImage,
+  transcribeAudio,
+} from "@/utils/useOpenai.js"
 import { time as getTime } from "@/utils/useTime.js"
 
-const getDisplayName = async (channelId: string, source: any) => {
-  // set channelAccessToken
-  const clientConfig: ClientConfig = {
-    channelAccessToken: process.env[`CHANNEL_${channelId}_ACCESS_TOKEN`] || "",
-  }
-  const client = new messagingApi.MessagingApiClient(clientConfig)
+const getClientConfig = (channelId: string): ClientConfig => ({
+  channelAccessToken: process.env[`CHANNEL_${channelId}_ACCESS_TOKEN`] || "",
+})
+
+const getDisplayName = async (channelId: string, source?: webhook.Source) => {
+  const client = new messagingApi.MessagingApiClient(getClientConfig(channelId))
 
   try {
-    const profile = await client.getProfile(source.userId)
+    if (!source?.userId) return ""
+    // 群組、多人聊天室的成員不一定是好友，getProfile 會查不到，需改用成員查詢
+    const profile =
+      source.type === "group"
+        ? await client.getGroupMemberProfile(source.groupId, source.userId)
+        : source.type === "room"
+          ? await client.getRoomMemberProfile(source.roomId, source.userId)
+          : await client.getProfile(source.userId)
     console.log("source.userId", source.userId)
     return profile.displayName
   } catch (error: any) {
@@ -30,31 +43,117 @@ const getDisplayName = async (channelId: string, source: any) => {
   }
 }
 
+/**
+ * 下載用戶傳送的圖片、語音等內容
+ */
+const getMessageContent = async (
+  channelId: string,
+  messageId: string
+): Promise<Buffer> => {
+  const blobClient = new messagingApi.MessagingApiBlobClient(
+    getClientConfig(channelId)
+  )
+  const stream = await blobClient.getMessageContent(messageId)
+  const chunks: Buffer[] = []
+  for await (const chunk of stream) {
+    chunks.push(Buffer.from(chunk))
+  }
+  return Buffer.concat(chunks)
+}
+
+/**
+ * 將各種訊息轉成文字，後續判斷回覆、記錄 history、對話都以文字處理
+ * useAi 為 false 時（Debug 模式）不呼叫 AI 轉換圖片與語音
+ * 不支援的訊息類型回傳 undefined
+ */
+const messageToText = async (
+  channelId: string,
+  message: webhook.MessageContent,
+  useAi: boolean
+): Promise<string | undefined> => {
+  switch (message.type) {
+    case "text":
+      return message.text
+    case "sticker":
+      // keywords 為 LINE 提供的貼圖關鍵字；訊息貼圖則有 text
+      return `[貼圖] ${message.keywords?.join("、") || message.text || ""}`.trim()
+    case "image": {
+      if (!useAi || message.contentProvider.type !== "line") return "[圖片]"
+      try {
+        const data = await getMessageContent(channelId, message.id)
+        return `[圖片] ${(await describeImage(data, "image/jpeg")) || ""}`.trim()
+      } catch (error) {
+        console.log("describeImage error:", error)
+        return "[圖片]"
+      }
+    }
+    case "audio": {
+      if (!useAi || message.contentProvider.type !== "line") return "[語音]"
+      try {
+        const data = await getMessageContent(channelId, message.id)
+        return `[語音] ${(await transcribeAudio(data, "audio/mp4")) || ""}`.trim()
+      } catch (error) {
+        console.log("transcribeAudio error:", error)
+        return "[語音]"
+      }
+    }
+    default:
+      return undefined
+  }
+}
+
+// 中文語速約每秒 4 字，用來估算語音長度
+const estimateSpeechDuration = (text: string) =>
+  Math.max(1000, text.length * 250)
+
+interface ReplyOptions {
+  // 引用用戶的訊息
+  quoteToken?: string
+  // @ 提及的用戶
+  mentionUserId?: string
+  // 快速回覆按鈕
+  quickReplies?: string[]
+}
+
 const reply = async (
   channelData: ChannelData,
   replyToken: string,
   message: string,
-  type: "text" | "audio" | "image" = "text"
+  type: "text" | "audio" | "image" = "text",
+  options: ReplyOptions = {}
 ) => {
-  // set channelAccessToken
-  const clientConfig: ClientConfig = {
-    channelAccessToken:
-      process.env[`CHANNEL_${channelData.channelId}_ACCESS_TOKEN`] || "",
-  }
-  const client = new messagingApi.MessagingApiClient(clientConfig)
+  const client = new messagingApi.MessagingApiClient(
+    getClientConfig(channelData.channelId)
+  )
   const messages: any[] = []
   switch (type) {
     case "text":
-      messages.push({
-        type: "text",
-        text: message,
-      })
+      if (options.mentionUserId) {
+        // textV2 會把 {key} 當成替換字，內文的大括號改成全形避免誤判
+        messages.push({
+          type: "textV2",
+          text: `{user} ${message.replace(/\{/g, "｛").replace(/\}/g, "｝")}`,
+          substitution: {
+            user: {
+              type: "mention",
+              mentionee: { type: "user", userId: options.mentionUserId },
+            },
+          },
+          quoteToken: options.quoteToken,
+        })
+      } else {
+        messages.push({
+          type: "text",
+          text: message,
+          quoteToken: options.quoteToken,
+        })
+      }
       break
     case "audio":
       messages.push({
         type: "audio",
         originalContentUrl: `${process.env.SPEECH_URL}/${encodeURI(channelData.voice)}/${encodeURI(message)}`,
-        duration: 1000,
+        duration: estimateSpeechDuration(message),
       })
       break
     case "image":
@@ -65,6 +164,15 @@ const reply = async (
         previewImageUrl: url,
       })
       break
+  }
+  if (options.quickReplies?.length) {
+    // LINE 限制最多 13 個按鈕、標籤 20 字
+    messages[0].quickReply = {
+      items: options.quickReplies.slice(0, 13).map((text) => ({
+        type: "action",
+        action: { type: "message", label: text.slice(0, 20), text },
+      })),
+    }
   }
   return client.replyMessage({
     replyToken: replyToken,
@@ -101,8 +209,7 @@ const eventHandler = async (
     return
   }
 
-  // Check if for a text message
-  if (event.type !== "message" || event.message.type !== "text") {
+  if (event.type !== "message") {
     return
   }
 
@@ -110,7 +217,10 @@ const eventHandler = async (
   if (!event.replyToken) return
 
   // Process all message related variables here.
-  if (event.source!.userId == process.env.ADMIN_UID) {
+  if (
+    event.message.type === "text" &&
+    event.source!.userId == process.env.ADMIN_UID
+  ) {
     switch (event.message.text) {
       case "Debug Start": {
         await updateDocument("linebot", channelId, { mod: "[Debug]" })
@@ -149,21 +259,29 @@ const eventHandler = async (
     }
   }
 
+  // 文字、貼圖、圖片、語音皆轉成文字處理
+  const text = await messageToText(
+    channelId,
+    event.message,
+    channelData.mod !== "[Debug]"
+  )
+  if (!text) return
+
   // 判斷是否需要回復
-  const callName = event.message.text.indexOf(channelData.name) >= 0
+  const callName = text.indexOf(channelData.name) >= 0
   let aiReplied = false
 
   if (channelData.mod !== "[Debug]") {
     if (callName) {
       aiReplied = true
     } else {
-      aiReplied = await shouldReply(channelData, event.message.text)
+      aiReplied = await shouldReply(channelData, text)
     }
   }
 
   // 記錄用戶訊息到 history
   await addDocument(`linebot/${channelData.channelId}/history`, {
-    message: event.message.text,
+    message: text,
     userId: event.source?.userId || "",
     aiReplied,
     createdAt: getTime(),
@@ -171,14 +289,28 @@ const eventHandler = async (
 
   if (!aiReplied) return
 
+  const source = event.source
+  const isGroup = source?.type === "group" || source?.type === "room"
+
+  // 一對一聊天顯示讀取中動畫（LINE 不支援群組）
+  if (source?.type === "user" && source.userId) {
+    try {
+      await new messagingApi.MessagingApiClient(
+        getClientConfig(channelId)
+      ).showLoadingAnimation({ chatId: source.userId, loadingSeconds: 20 })
+    } catch (error) {
+      console.log("showLoadingAnimation error:", error)
+    }
+  }
+
   // get displayName
-  const displayName = await getDisplayName(channelId, event.source)
+  const displayName = await getDisplayName(channelId, source)
 
   // start chat
   const chatCompletion = await chatGpt(
     channelData,
-    `${displayName !== "" ? `我是${displayName}，` : ""}${event.message.text}`,
-    event.source?.userId || "",
+    `${displayName !== "" ? `我是${displayName}，` : ""}${text}`,
+    source?.userId || "",
     displayName
   )
 
@@ -189,21 +321,51 @@ const eventHandler = async (
     createdAt: getTime(),
   })
 
+  // 群組中引用對方訊息，並依 AI 判斷 @ 提及
+  const options: ReplyOptions = {
+    quoteToken:
+      isGroup && "quoteToken" in event.message
+        ? event.message.quoteToken
+        : undefined,
+    mentionUserId:
+      isGroup && chatCompletion.mention ? source?.userId : undefined,
+    quickReplies: chatCompletion.quickReplies,
+  }
+
   // start reply
   if (chatCompletion.type == "text") {
-    return reply(channelData, event.replyToken, chatCompletion.message)
+    return reply(
+      channelData,
+      event.replyToken,
+      chatCompletion.message,
+      "text",
+      options
+    )
   } else if (chatCompletion.type == "audio") {
-    return reply(channelData, event.replyToken, chatCompletion.message, "audio")
+    return reply(
+      channelData,
+      event.replyToken,
+      chatCompletion.message,
+      "audio",
+      options
+    )
   } else if (chatCompletion.type == "image") {
     if (channelData.image) {
       return reply(
         channelData,
         event.replyToken,
         chatCompletion.message,
-        "image"
+        "image",
+        options
       )
     } else {
-      return reply(channelData, event.replyToken, "圖片生成遭關閉了！")
+      return reply(
+        channelData,
+        event.replyToken,
+        "圖片生成遭關閉了！",
+        "text",
+        options
+      )
     }
   }
 }

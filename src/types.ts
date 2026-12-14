@@ -54,4 +54,7 @@ export interface ReplyMessage {
   memories?: MemoryAction[]
   userAnalysis?: string
   settings?: SettingChange[]
+  // 僅群組、多人聊天室有效
+  mention?: boolean
+  quickReplies?: string[]
 }

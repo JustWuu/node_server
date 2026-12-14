@@ -1,4 +1,4 @@
-import OpenAI from "openai"
+import OpenAI, { toFile } from "openai"
 import {
   ChannelData,
   MemoryAction,
@@ -15,7 +15,7 @@ import {
   deleteDocument,
 } from "@/utils/useFirebase.js"
 import { time as getTime, date } from "@/utils/useTime.js"
-import { geminiJsonResponse } from "@/utils/useGemini.js"
+import { geminiJsonResponse, geminiMediaText } from "@/utils/useGemini.js"
 
 const aiProvider = process.env.AI_PROVIDER || "openai"
 if (aiProvider !== "openai" && aiProvider !== "gemini") {
@@ -70,6 +70,75 @@ async function createJsonResponse(params: {
   })
 
   return response.output_text?.trim()
+}
+
+// 圖片描述、語音轉寫都用便宜的判斷模型
+const mediaModel = () => process.env.REPLY_CHECK_MODEL || "gpt-4.1-nano"
+
+/**
+ * 將圖片轉成文字描述，寫入 history 供後續判斷與對話使用
+ */
+export async function describeImage(
+  data: Buffer,
+  mimeType: string
+): Promise<string | undefined> {
+  const prompt =
+    "請用繁體中文詳細描述這張圖片的內容，圖中若有文字請完整寫出。只輸出描述本身。"
+  if (aiProvider === "gemini") {
+    return geminiMediaText({
+      model: mediaModel(),
+      prompt,
+      kind: "image",
+      data,
+      mimeType,
+    })
+  }
+
+  const response = await getOpenai().responses.create({
+    model: mediaModel(),
+    input: [
+      {
+        role: "user",
+        content: [
+          { type: "input_text", text: prompt },
+          {
+            type: "input_image",
+            image_url: `data:${mimeType};base64,${data.toString("base64")}`,
+            detail: "auto",
+          },
+        ],
+      },
+    ],
+  })
+  return response.output_text?.trim()
+}
+
+/**
+ * 將語音轉成逐字稿
+ */
+export async function transcribeAudio(
+  data: Buffer,
+  mimeType: string
+): Promise<string | undefined> {
+  let text: string | undefined
+  if (aiProvider === "gemini") {
+    text = await geminiMediaText({
+      model: mediaModel(),
+      prompt: "請將這段語音逐字轉寫成文字，只輸出轉寫內容。",
+      kind: "audio",
+      data,
+      mimeType,
+    })
+  } else {
+    // OpenAI 的 Responses API 不支援音訊輸入，改用轉寫 API
+    const transcription = await getOpenai().audio.transcriptions.create({
+      file: await toFile(data, "audio.m4a", { type: mimeType }),
+      model: "gpt-4o-mini-transcribe",
+    })
+    text = transcription.text
+  }
+  // 轉寫結果的中文字之間可能有空格（實測 Gemini 會輸出「豆 花」），會導致叫名字比對不到
+  return text?.replace(/(?<=[一-鿿])\s+(?=[一-鿿])/g, "").trim()
 }
 
 const safetyThresholds = [
@@ -275,6 +344,17 @@ export async function chatGpt(
               description:
                 "根據本次對話更新對當前用戶的分析（個性、偏好、互動模式等），無需更新則填空字串",
             },
+            mention: {
+              type: "boolean",
+              description:
+                "群組中是否要 @ 提及發話者（會通知對方），僅在需要對方特別注意時使用，一般回覆為 false",
+            },
+            quickReplies: {
+              type: "array",
+              description:
+                "提供給用戶點選的快速回覆選項（每項 20 字以內，最多 4 項），例如可選擇的答案或延伸問題；不需要時回空陣列",
+              items: { type: "string" },
+            },
             ...(isAdmin && {
               settings: {
                 type: "array",
@@ -308,6 +388,8 @@ export async function chatGpt(
             "severity",
             "memories",
             "userAnalysis",
+            "mention",
+            "quickReplies",
             ...(isAdmin ? ["settings"] : []),
           ],
           additionalProperties: false,

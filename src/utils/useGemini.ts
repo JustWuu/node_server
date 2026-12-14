@@ -65,3 +65,38 @@ export async function geminiJsonResponse(params: {
 
   return interaction.output_text?.trim()
 }
+
+/**
+ * 將圖片或音訊交給 Gemini，依 prompt 回傳文字（圖片描述、語音逐字稿）
+ */
+export async function geminiMediaText(params: {
+  model: string
+  prompt: string
+  kind: "image" | "audio"
+  data: Buffer
+  mimeType: string
+}): Promise<string | undefined> {
+  const level = thinkingLevel(params.model)
+  const startedAt = Date.now()
+  const interaction = await getAi().interactions.create(
+    {
+      model: params.model,
+      input: [
+        { type: "text", text: params.prompt },
+        {
+          type: params.kind,
+          data: params.data.toString("base64"),
+          mime_type: params.mimeType,
+        },
+      ],
+      generation_config: level ? { thinking_level: level } : undefined,
+      store: false,
+    },
+    { timeout_ms: TIMEOUT_MS, retries: { strategy: "none" } }
+  )
+  console.log(
+    `gemini ${params.model} ${Date.now() - startedAt}ms (${params.kind})`
+  )
+
+  return interaction.output_text?.trim()
+}
