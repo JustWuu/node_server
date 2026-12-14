@@ -14,6 +14,7 @@ import {
   MuteState,
 } from "@/types.js"
 import { buildCardsMessage } from "@/utils/useFlex.js"
+import { searchMemes } from "@/utils/useMemes.js"
 import {
   setDocument,
   getDocument,
@@ -25,6 +26,7 @@ import {
   chat,
   dallE,
   shouldReply,
+  pickMeme,
   describeImage,
   transcribeAudio,
 } from "@/utils/useAi.js"
@@ -156,6 +158,10 @@ const getMembers = (chatDoc?: {
     displayName: String(displayName),
   }))
 
+// 梗圖冷卻：同一聊天室 30 分鐘內最多用一次，避免太常使用（僅存於記憶體）
+const MEME_COOLDOWN_MS = 30 * 60 * 1000
+const lastMemeAt = new Map<string, number>()
+
 // 被要求安靜的分鐘數，依 24 小時內第幾次被要求遞增
 const MUTE_MINUTES = [10, 30, 60, 120]
 const MUTE_RESET_MS = 24 * 60 * 60 * 1000
@@ -274,7 +280,8 @@ export interface ReplyOptions {
 export const buildMessages = async (
   channelData: ChannelData,
   message: string,
-  type: "text" | "audio" | "image" = "text",
+  // meme 時 message 為梗圖網址
+  type: "text" | "audio" | "image" | "meme" = "text",
   options: ReplyOptions = {}
 ) => {
   const messages: any[] = []
@@ -316,6 +323,13 @@ export const buildMessages = async (
         previewImageUrl: url,
       })
       break
+    case "meme":
+      messages.push({
+        type: "image",
+        originalContentUrl: message,
+        previewImageUrl: message,
+      })
+      break
   }
   if (options.notes) {
     if (messages[0].type === "text" || messages[0].type === "textV2") {
@@ -344,7 +358,8 @@ const reply = async (
   channelData: ChannelData,
   replyToken: string,
   message: string,
-  type: "text" | "audio" | "image" = "text",
+  // meme 時 message 為梗圖網址
+  type: "text" | "audio" | "image" | "meme" = "text",
   options: ReplyOptions = {}
 ) => {
   const client = new messagingApi.MessagingApiClient(
@@ -538,7 +553,18 @@ const handleEvent = async (
     `${displayName !== "" ? `我是${displayName}，` : ""}${text}`,
     source?.userId || "",
     displayName,
-    { chatId, members, mutedUntil: muted ? mute!.until : undefined, hint }
+    {
+      chatId,
+      members,
+      mutedUntil: muted ? mute!.until : undefined,
+      hint,
+      // 被要求安靜的回應不用梗圖
+      allowMeme:
+        !!channelData.memeImages &&
+        !quietRequested &&
+        !!chatId &&
+        Date.now() - (lastMemeAt.get(chatId) ?? 0) > MEME_COOLDOWN_MS,
+    }
   )
   // AI 呼叫失敗（重試後仍過載、逾時等）時不回覆
   if (!chatCompletion) return
@@ -570,10 +596,19 @@ const handleEvent = async (
     : []
   const notes = [...(chatCompletion.systemNotes || []), ...dmNotes].join("\n")
 
+  // AI 想用梗圖時搜尋台詞並挑選；找不到合適的就改回文字
+  const meme = chatCompletion.memeKeywords?.length
+    ? await pickMeme(
+        chatCompletion.message,
+        await searchMemes(chatCompletion.memeKeywords)
+      )
+    : undefined
+  if (meme && chatId) lastMemeAt.set(chatId, Date.now())
+
   // 記錄自己的回覆到 history
   await addDocument(`linebot/${channelData.channelId}/history`, {
-    // 卡片標題、排程與私訊結果一併記錄，讓 AI 記得做過什麼
-    message: `[你(${channelData.name})的回覆] ${chatCompletion.message}${chatCompletion.cards?.length ? `（卡片：${chatCompletion.cards.map((card) => card.title).join("、")}）` : ""}${notes ? `\n${notes}` : ""}`,
+    // 卡片標題、梗圖、排程與私訊結果一併記錄，讓 AI 記得做過什麼
+    message: `[你(${channelData.name})的回覆] ${meme ? `（傳了梗圖「${meme.caption}」）` : chatCompletion.message}${chatCompletion.cards?.length ? `（卡片：${chatCompletion.cards.map((card) => card.title).join("、")}）` : ""}${notes ? `\n${notes}` : ""}`,
     userId: "ai",
     createdAt: getTime(),
   })
@@ -592,7 +627,13 @@ const handleEvent = async (
   }
 
   // start reply
-  if (chatCompletion.type == "text") {
+  if (meme) {
+    // 梗圖只送圖；系統標記另送一則文字
+    return reply(channelData, event.replyToken, meme.url, "meme", {
+      quickReplies: options.quickReplies,
+      notes,
+    })
+  } else if (chatCompletion.type == "text") {
     return reply(
       channelData,
       event.replyToken,

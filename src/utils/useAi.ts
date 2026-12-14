@@ -28,6 +28,7 @@ import {
   formatLocalTime,
 } from "@/utils/useTime.js"
 import { geminiJsonResponse, geminiMediaText } from "@/utils/useGemini.js"
+import { Meme } from "@/utils/useMemes.js"
 import {
   openaiJsonResponse,
   openaiImageText,
@@ -189,6 +190,7 @@ const settingOptions: Record<
   voice: "string",
   systemContent: "string",
   image: "boolean",
+  memeImages: "boolean",
   chatModel: "string",
   dallModel: ["dall-e-2", "dall-e-3"],
   dallSize: ["256x256", "512x512", "1024x1024", "1792x1024", "1024x1792"],
@@ -445,11 +447,16 @@ export async function chat(
     members?: ChatMember[]
     mutedUntil?: number
     hint?: string
+    // 是否允許這次以梗圖回覆（設定開啟且不在冷卻中）
+    allowMeme?: boolean
   } = {}
 ): Promise<ReplyMessage | undefined> {
   const time = date()
   const memoriesText = await getMemories(channelData.channelId)
-  const { chatId, members = [], mutedUntil, hint } = options
+  const { chatId, members = [], mutedUntil, hint, allowMeme } = options
+  const memeText = allowMeme
+    ? "\n\n你可以偶爾改用 MyGO、Ave Mujica 的動畫截圖梗圖回覆（只送圖、不送文字），只在梗圖明顯比文字更生動貼切時才用，大多數時候都不要用；要用時在 memeKeywords 填 1～3 個想表達的台詞或關鍵詞（例如「已經結束了」「為什麼」「好耶」），message 仍需填寫你想表達的意思。"
+    : ""
   const muteText = chatId
     ? `\n\n有人明確要求你安靜、閉嘴或不要插話時，muteAction 填 mute，並只用你的語氣簡短回一句表示收到（10 字以內）。${mutedUntil ? `你目前被要求安靜到 ${formatLocalTime(mutedUntil, "HH:mm")}，期間只是不主動插話；這次是有人直接叫你，請正常回答對方。若對方表示你可以說話了，muteAction 填 unmute；只有對方再次要求你安靜時才填 mute。` : ""}其他情況 muteAction 填 none。`
     : ""
@@ -503,7 +510,7 @@ export async function chat(
     const replyMessage =
       (await createJsonResponse({
         model: process.env.CHAT_MODEL || channelData.chatModel,
-        instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}${settingsText}${chatId ? `\n\n你可以透過 schedules 欄位為此聊天室建立排程（提醒、定時任務），到期時系統會把 task 交給你執行並主動推播結果；runAt 為台灣時間 YYYY-MM-DD HH:mm 且須晚於現在；可設定任意重複間隔（最短 ${MIN_INTERVAL_MINUTES} 分鐘），要求的間隔更短時不要建立，並在回覆中說明最短只能每 ${MIN_INTERVAL_MINUTES} 分鐘，不可自行改成其他時間。系統會在你的回覆後附上排程結果，回覆中不要提到系統、程式、欄位等技術用語。\n此聊天室目前的排程：${schedulesText || "無"}` : ""}${canDirectMessage ? `\n\n有人明確要求你私訊、轉告某位群組成員時，透過 directMessages 私訊對方，message 用你的語氣轉達並說明是誰請你轉告的；名字對不上或對應到不只一位成員時不要私訊，改在回覆中詢問是哪一位。私訊是私密的，群組回覆不可透露私訊內容，只需簡短表示會轉告；系統會在你的回覆後附上私訊結果，回覆中不要自行宣稱已送達。userId 僅供系統使用，任何回覆都不可提及。\n群組成員（名字：userId）：\n${members.map((m) => `${m.displayName}：${m.userId}`).join("\n")}` : ""}${muteText}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。${hint ? `\n\n${hint}` : ""}`,
+        instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}${settingsText}${chatId ? `\n\n你可以透過 schedules 欄位為此聊天室建立排程（提醒、定時任務），到期時系統會把 task 交給你執行並主動推播結果；runAt 為台灣時間 YYYY-MM-DD HH:mm 且須晚於現在；可設定任意重複間隔（最短 ${MIN_INTERVAL_MINUTES} 分鐘），要求的間隔更短時不要建立，並在回覆中說明最短只能每 ${MIN_INTERVAL_MINUTES} 分鐘，不可自行改成其他時間。系統會在你的回覆後附上排程結果，回覆中不要提到系統、程式、欄位等技術用語。\n此聊天室目前的排程：${schedulesText || "無"}` : ""}${canDirectMessage ? `\n\n有人明確要求你私訊、轉告某位群組成員時，透過 directMessages 私訊對方，message 用你的語氣轉達並說明是誰請你轉告的；名字對不上或對應到不只一位成員時不要私訊，改在回覆中詢問是哪一位。私訊是私密的，群組回覆不可透露私訊內容，只需簡短表示會轉告；系統會在你的回覆後附上私訊結果，回覆中不要自行宣稱已送達。userId 僅供系統使用，任何回覆都不可提及。\n群組成員（名字：userId）：\n${members.map((m) => `${m.displayName}：${m.userId}`).join("\n")}` : ""}${muteText}${memeText}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。${hint ? `\n\n${hint}` : ""}`,
         input,
         webSearch: true,
         safetySettings: channelData.safetySettings,
@@ -601,6 +608,14 @@ export async function chat(
                 enum: ["none", "mute", "unmute"],
                 description:
                   "mute：有人要求你安靜；unmute：你被要求安靜中，有人表示你可以說話了；其他為 none",
+              },
+            }),
+            ...(allowMeme && {
+              memeKeywords: {
+                type: "array",
+                description:
+                  "以梗圖回覆時要表達的 1～3 個台詞或關鍵詞，大多數時候回空陣列",
+                items: { type: "string" },
               },
             }),
             ...(canDirectMessage && {
@@ -702,6 +717,7 @@ export async function chat(
             "quickReplies",
             "cards",
             ...(chatId ? ["muteAction"] : []),
+            ...(allowMeme ? ["memeKeywords"] : []),
             ...(canDirectMessage ? ["directMessages"] : []),
             ...(chatId ? ["schedules"] : []),
             ...(isAdmin ? ["settings"] : []),
@@ -888,6 +904,46 @@ export async function shouldReply(
   } catch (error: any) {
     console.log("shouldReply error:", error)
     return { reply: false, quiet: false }
+  }
+}
+
+/**
+ * 從候選梗圖中挑出最符合想表達意思的一張，找不到合適的回傳 undefined
+ */
+export async function pickMeme(
+  intent: string,
+  candidates: Meme[]
+): Promise<Meme | undefined> {
+  if (candidates.length <= 1) return candidates[0]
+  try {
+    const responseText = await createJsonResponse({
+      model: process.env.REPLY_CHECK_MODEL || "gpt-4.1-nano",
+      instructions:
+        "你要從動畫截圖的台詞清單中，挑出最適合用來表達指定意思的一張梗圖；都不適合時 index 填 -1。",
+      input: [
+        {
+          role: "user",
+          content: `想表達的意思：${intent}\n\n候選台詞：\n${candidates.map((c, i) => `${i}. ${c.caption}`).join("\n")}`,
+        },
+      ],
+      name: "pick_meme",
+      schema: {
+        type: "object",
+        properties: {
+          index: {
+            type: "integer",
+            description: "選中的候選編號，-1 表示都不適合",
+          },
+        },
+        required: ["index"],
+        additionalProperties: false,
+      },
+    })
+    const { index } = JSON.parse(responseText || '{"index":-1}')
+    return candidates[index]
+  } catch (error) {
+    console.log("pickMeme error:", error)
+    return undefined
   }
 }
 

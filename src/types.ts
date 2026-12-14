@@ -20,6 +20,8 @@ export interface ChannelData {
   dallQuality: "standard" | "hd"
   // 僅 Gemini 使用，未設定的類別採用 Gemini 預設
   safetySettings?: Partial<Record<SafetyCategory, SafetyThreshold>>
+  // 是否允許 AI 以 MyGO、Ave Mujica 梗圖回覆，未設定視為關閉
+  memeImages?: boolean
 }
 
 export type SafetyCategory =
@@ -64,6 +66,8 @@ export interface ReplyMessage {
   systemNotes?: string[]
   // 使用者要求安靜（mute）或允許恢復說話（unmute）
   muteAction?: "none" | "mute" | "unmute"
+  // 想以梗圖回覆時，要表達的台詞或關鍵詞；空陣列代表不用梗圖
+  memeKeywords?: string[]
 }
 
 // linebot/{channelId}/chats/{chatId} 的 mute：被要求安靜的狀態

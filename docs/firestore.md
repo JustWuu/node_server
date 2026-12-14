@@ -26,6 +26,7 @@ migrations/{migrationId}     已執行的一次性遷移
 | voice | string | Azure 語音名稱 |
 | systemContent | string | AI 人格設定 |
 | image | boolean | 是否允許產圖 |
+| memeImages | boolean | 是否允許以 MyGO、Ave Mujica 截圖梗圖回覆（未設定視為關閉；同一聊天室 30 分鐘內最多一次，只送圖） |
 | chatModel | string | OpenAI 對話模型，設定 `CHAT_MODEL` 環境變數時會被覆蓋 |
 | dallModel | `dall-e-2` \| `dall-e-3` | |
 | dallSize | string | |
