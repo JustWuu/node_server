@@ -355,6 +355,32 @@ export async function chatGpt(
                 "提供給用戶點選的快速回覆選項（每項 20 字以內，最多 4 項），例如可選擇的答案或延伸問題；不需要時回空陣列",
               items: { type: "string" },
             },
+            cards: {
+              type: "array",
+              description:
+                "需要列出 2 筆以上的資訊時（例如店家、新聞、行程、商品）以卡片呈現，最多 5 張，message 則簡短帶出卡片內容；一般聊天回空陣列",
+              items: {
+                type: "object",
+                properties: {
+                  title: { type: "string", description: "標題，20 字以內" },
+                  description: {
+                    type: "string",
+                    description: "簡短說明，60 字以內",
+                  },
+                  url: {
+                    type: "string",
+                    description: "相關網頁的 https 連結，沒有則填空字串",
+                  },
+                  imageUrl: {
+                    type: "string",
+                    description:
+                      "搜尋結果中實際存在的 https 圖片連結（jpg、png），不確定時填空字串，禁止自行編造",
+                  },
+                },
+                required: ["title", "description", "url", "imageUrl"],
+                additionalProperties: false,
+              },
+            },
             ...(isAdmin && {
               settings: {
                 type: "array",
@@ -390,6 +416,7 @@ export async function chatGpt(
             "userAnalysis",
             "mention",
             "quickReplies",
+            "cards",
             ...(isAdmin ? ["settings"] : []),
           ],
           additionalProperties: false,

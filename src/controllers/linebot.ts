@@ -4,7 +4,8 @@ import {
   messagingApi,
   webhook,
 } from "@line/bot-sdk"
-import { ChannelData } from "@/types.js"
+import { Card, ChannelData } from "@/types.js"
+import { buildCardsMessage } from "@/utils/useFlex.js"
 import {
   setDocument,
   getDocument,
@@ -113,6 +114,8 @@ interface ReplyOptions {
   mentionUserId?: string
   // 快速回覆按鈕
   quickReplies?: string[]
+  // 多筆資訊卡片，接在主訊息後以 Flex 輪播送出
+  cards?: Card[]
 }
 
 const reply = async (
@@ -165,9 +168,13 @@ const reply = async (
       })
       break
   }
+  if (options.cards?.length) {
+    const cardsMessage = await buildCardsMessage(options.cards, message)
+    if (cardsMessage) messages.push(cardsMessage)
+  }
   if (options.quickReplies?.length) {
-    // LINE 限制最多 13 個按鈕、標籤 20 字
-    messages[0].quickReply = {
+    // LINE 只顯示最後一則訊息的快速回覆；限制最多 13 個按鈕、標籤 20 字
+    messages[messages.length - 1].quickReply = {
       items: options.quickReplies.slice(0, 13).map((text) => ({
         type: "action",
         action: { type: "message", label: text.slice(0, 20), text },
@@ -316,7 +323,8 @@ const eventHandler = async (
 
   // 記錄自己的回覆到 history
   await addDocument(`linebot/${channelData.channelId}/history`, {
-    message: `[你(${channelData.name})的回覆] ${chatCompletion.message}`,
+    // 卡片標題一併記錄，讓 AI 記得列過哪些項目
+    message: `[你(${channelData.name})的回覆] ${chatCompletion.message}${chatCompletion.cards?.length ? `（卡片：${chatCompletion.cards.map((card) => card.title).join("、")}）` : ""}`,
     userId: "ai",
     createdAt: getTime(),
   })
@@ -330,6 +338,7 @@ const eventHandler = async (
     mentionUserId:
       isGroup && chatCompletion.mention ? source?.userId : undefined,
     quickReplies: chatCompletion.quickReplies,
+    cards: chatCompletion.cards,
   }
 
   // start reply

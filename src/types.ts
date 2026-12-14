@@ -57,4 +57,13 @@ export interface ReplyMessage {
   // 僅群組、多人聊天室有效
   mention?: boolean
   quickReplies?: string[]
+  cards?: Card[]
+}
+
+// 多筆資訊以 Flex 輪播呈現，沒有的欄位為空字串
+export interface Card {
+  title: string
+  description: string
+  url: string
+  imageUrl: string
 }
