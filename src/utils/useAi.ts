@@ -143,12 +143,23 @@ export async function describeImage(
   data: Buffer,
   mimeType: string
 ): Promise<string | undefined> {
-  const prompt =
-    "請用繁體中文詳細描述這張圖片的內容，圖中若有文字請完整寫出。只輸出描述本身。"
+  // 先辨識出處並上網查證：之後回答的 AI 只看得到這段文字，看不到圖片本身
+  const prompt = `請用繁體中文說明這張圖片，依序輸出：
+1. 來源：圖片出自的作品（遊戲、動畫、漫畫、電影等）、角色或人物、地點、品牌；可上網搜尋圖中的文字或特徵來查證，不確定時寫出最可能的候選並註明不確定，完全無法判斷則寫「無法判斷」。
+2. 畫面：描述圖片內容。
+3. 文字：完整寫出圖中的文字（包括遊戲介面、對話框、招牌），沒有則省略。
+只輸出結果本身。`
   return withRetry(mediaModel(), (model) =>
     aiProvider === "gemini"
-      ? geminiMediaText({ model, prompt, data, mimeType, kind: "image" })
-      : openaiImageText({ model, prompt, data, mimeType })
+      ? geminiMediaText({
+          model,
+          prompt,
+          data,
+          mimeType,
+          kind: "image",
+          webSearch: true,
+        })
+      : openaiImageText({ model, prompt, data, mimeType, webSearch: true })
   )
 }
 

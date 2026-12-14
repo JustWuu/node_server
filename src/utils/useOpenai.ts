@@ -48,6 +48,8 @@ export async function openaiImageText(params: {
   prompt: string
   data: Buffer
   mimeType: string
+  // 看圖時一併上網查證圖片出處（作品、角色等）
+  webSearch?: boolean
 }): Promise<string | undefined> {
   const response = await getOpenai().responses.create({
     model: params.model,
@@ -64,6 +66,7 @@ export async function openaiImageText(params: {
         ],
       },
     ],
+    tools: params.webSearch ? [{ type: "web_search" }] : undefined,
   })
   return response.output_text?.trim()
 }

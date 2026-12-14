@@ -75,6 +75,8 @@ export async function geminiMediaText(params: {
   kind: "image" | "audio"
   data: Buffer
   mimeType: string
+  // 看圖時一併上網查證圖片出處（作品、角色等）
+  webSearch?: boolean
 }): Promise<string | undefined> {
   const level = thinkingLevel(params.model)
   const startedAt = Date.now()
@@ -89,13 +91,14 @@ export async function geminiMediaText(params: {
           mime_type: params.mimeType,
         },
       ],
+      tools: params.webSearch ? [{ type: "google_search" }] : undefined,
       generation_config: level ? { thinking_level: level } : undefined,
       store: false,
     },
     { timeout_ms: TIMEOUT_MS, retries: { strategy: "none" } }
   )
   console.log(
-    `gemini ${params.model} ${Date.now() - startedAt}ms (${params.kind})`
+    `gemini ${params.model} ${Date.now() - startedAt}ms (${params.kind}${params.webSearch ? "，搜尋" : ""})`
   )
 
   return interaction.output_text?.trim()
