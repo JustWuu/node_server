@@ -495,6 +495,11 @@ const handleEvent = async (
   const mute: MuteState | undefined = chatDoc?.mute
   const muted = !!mute && mute.until > Date.now()
 
+  // 說話者名字：群組優先用成員清單，查不到才呼叫 LINE API
+  const displayName =
+    (source?.userId && chatDoc?.members?.[source.userId]) ||
+    (await getDisplayName(channelId, source))
+
   // 判斷是否需要回復
   const callName = text.indexOf(channelData.name) >= 0
   let aiReplied = false
@@ -505,7 +510,10 @@ const handleEvent = async (
       aiReplied = true
     } else if (!muted) {
       // 安靜期間不主動插話；被要求安靜時簡短回一句表示收到
-      const result = await shouldReply(channelData, text)
+      const result = await shouldReply(
+        channelData,
+        displayName ? `「${displayName}」：${text}` : text
+      )
       quietRequested = isGroup && result.quiet
       aiReplied = result.reply || quietRequested
     }
@@ -516,6 +524,8 @@ const handleEvent = async (
   await addDocument(`linebot/${channelData.channelId}/history`, {
     message: text,
     userId: event.source?.userId || "",
+    // 記錄說話者，讓 AI 分清楚群組中誰說了什麼
+    displayName,
     aiReplied,
     createdAt: event.timestamp,
   })
@@ -534,9 +544,6 @@ const handleEvent = async (
     }
   }
 
-  // get displayName
-  const displayName = await getDisplayName(channelId, source)
-
   // 只有群組、多人聊天室可以私訊成員
   const members = getMembers(chatDoc)
 
@@ -550,7 +557,8 @@ const handleEvent = async (
   // start chat
   const chatCompletion = await chat(
     channelData,
-    `${displayName !== "" ? `我是${displayName}，` : ""}${text}`,
+    // 名字以「」包住，避免特殊符號的名字（例如 \（■豪■） /）與內容混淆
+    `${displayName !== "" ? `我是「${displayName}」，` : ""}${text}`,
     source?.userId || "",
     displayName,
     {

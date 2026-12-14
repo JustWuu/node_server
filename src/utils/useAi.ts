@@ -125,6 +125,13 @@ async function createJsonResponse(params: {
   )
 }
 
+/**
+ * 對話紀錄加上說話者，讓 AI 分清楚群組中誰說了什麼；名字以「」包住，避免特殊符號的名字與內容混淆
+ * 舊紀錄沒有 displayName，AI 自己的回覆已以 [你(名字)的回覆] 開頭
+ */
+const formatHistory = (doc: { message: string; displayName?: string }) =>
+  doc.displayName ? `「${doc.displayName}」：${doc.message}` : doc.message
+
 // 圖片描述、語音轉寫都用便宜的判斷模型
 const mediaModel = () => process.env.REPLY_CHECK_MODEL || "gpt-4.1-nano"
 
@@ -502,7 +509,7 @@ export async function chat(
     `linebot/${channelData.channelId}/history`,
     channelData.memory
   )
-  const historyContent = channelHistory.map((doc) => doc.message).join("<br>")
+  const historyContent = channelHistory.map(formatHistory).join("<br>")
   input.unshift({
     role: "user",
     content: `近${channelData.memory}筆對話紀錄(一個<br>代表一句的結束)：${historyContent}`,
@@ -866,7 +873,7 @@ export async function shouldReply(
       `linebot/${channelData.channelId}/history`,
       channelData.memory
     )
-    const historyContent = channelHistory.map((doc) => doc.message).join("\n")
+    const historyContent = channelHistory.map(formatHistory).join("\n")
     const fullContext = currentMessage
       ? `${historyContent}\n${currentMessage}`
       : historyContent
