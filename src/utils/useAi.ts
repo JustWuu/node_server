@@ -6,6 +6,8 @@ import {
   ChannelData,
   MemoryAction,
   ReplyMessage,
+  Schedule,
+  ScheduleAction,
   SettingChange,
 } from "@/types.js"
 import {
@@ -16,8 +18,14 @@ import {
   addDocument,
   updateDocument,
   deleteDocument,
+  queryCollection,
 } from "@/utils/useFirebase.js"
-import { time as getTime, date } from "@/utils/useTime.js"
+import {
+  time as getTime,
+  date,
+  parseLocalTime,
+  formatLocalTime,
+} from "@/utils/useTime.js"
 import { geminiJsonResponse, geminiMediaText } from "@/utils/useGemini.js"
 import {
   openaiJsonResponse,
@@ -224,14 +232,114 @@ async function processSettings(
   }
 }
 
+const repeatLabels: Record<Schedule["repeat"], string> = {
+  none: "一次",
+  daily: "每天",
+  weekly: "每週",
+}
+
+/**
+ * 此聊天室的排程，提供給 AI 查看或刪除
+ */
+async function getSchedulesText(
+  channelId: string,
+  chatId: string
+): Promise<string> {
+  const schedules: Schedule[] = await queryCollection(
+    `linebot/${channelId}/schedules`,
+    "chatId",
+    "==",
+    chatId
+  )
+  return schedules
+    .map(
+      (s) =>
+        `[id:${s.id}] ${formatLocalTime(s.runAt)}（${repeatLabels[s.repeat]}）${s.task}`
+    )
+    .join("\n")
+}
+
+// 每個聊天室的排程上限，避免被大量建立
+const MAX_SCHEDULES_PER_CHAT = 20
+
+async function processSchedules(
+  channelId: string,
+  chatId: string,
+  actions: ScheduleAction[],
+  userId: string,
+  displayName: string,
+  message: string
+): Promise<void> {
+  const col = `linebot/${channelId}/schedules`
+  let count = (await queryCollection(col, "chatId", "==", chatId)).length
+  // 與設定修改相同，增刪排程皆寫入 systemLogs 以便追查
+  const log = (key: string, before: unknown, after: unknown) =>
+    addDocument(`linebot/${channelId}/systemLogs`, {
+      key,
+      before: before ?? null,
+      after: after ?? null,
+      reason: "",
+      userId,
+      displayName,
+      message,
+      createdAt: getTime(),
+    })
+
+  for (const action of actions) {
+    try {
+      if (action.action === "add") {
+        const runAt = parseLocalTime(action.runAt)
+        if (!action.task || !runAt || runAt <= Date.now()) {
+          console.log(
+            `processSchedules 不合法的排程：${JSON.stringify(action)}`
+          )
+          continue
+        }
+        if (count >= MAX_SCHEDULES_PER_CHAT) {
+          console.log(`processSchedules 已達上限：${chatId}`)
+          continue
+        }
+        const schedule = {
+          chatId,
+          task: action.task,
+          runAt,
+          repeat: action.repeat,
+          userId,
+          displayName,
+          createdAt: getTime(),
+        }
+        await addDocument(col, schedule)
+        await log("schedule:add", null, schedule)
+        count++
+      } else if (action.action === "delete") {
+        // 只能刪除同一個聊天室的排程
+        const schedule: Schedule | undefined = await getDocument(col, action.id)
+        if (schedule?.chatId === chatId) {
+          await deleteDocument(col, action.id)
+          await log("schedule:delete", schedule, null)
+          count--
+        }
+      }
+    } catch (error) {
+      console.log(`processSchedules ${action.action} error:`, error)
+    }
+  }
+}
+
 export async function chat(
   channelData: ChannelData,
   message: string,
   userId: string = "",
-  displayName: string = ""
+  displayName: string = "",
+  // chatId：目前聊天室，提供時 AI 可查看與建立此聊天室的排程；執行排程時不提供，避免排程再建立排程
+  options: { chatId?: string } = {}
 ): Promise<ReplyMessage | undefined> {
   const time = date()
   const memoriesText = await getMemories(channelData.channelId)
+  const { chatId } = options
+  const schedulesText = chatId
+    ? await getSchedulesText(channelData.channelId, chatId)
+    : ""
 
   // 載入用戶資料
   let userAnalysisText = ""
@@ -278,7 +386,7 @@ export async function chat(
     const replyMessage =
       (await createJsonResponse({
         model: process.env.CHAT_MODEL || channelData.chatModel,
-        instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}${settingsText}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。`,
+        instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}${settingsText}${chatId ? `\n\n你可以透過 schedules 欄位為此聊天室建立排程（提醒、定時任務），到期時系統會把 task 交給你執行並主動推播結果；runAt 為台灣時間 YYYY-MM-DD HH:mm 且須晚於現在。\n此聊天室目前的排程：${schedulesText || "無"}` : ""}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。`,
         input,
         webSearch: true,
         safetySettings: channelData.safetySettings,
@@ -370,6 +478,40 @@ export async function chat(
                 additionalProperties: false,
               },
             },
+            ...(chatId && {
+              schedules: {
+                type: "array",
+                description:
+                  "只有在有人明確要求提醒、定時或重複執行某件事時才新增，不可主動建立；明確要求取消時才刪除；此聊天室最多 20 個排程；沒有則回空陣列",
+                items: {
+                  type: "object",
+                  properties: {
+                    action: { type: "string", enum: ["add", "delete"] },
+                    id: {
+                      type: "string",
+                      description: "delete 時帶入排程ID，add 時填空字串",
+                    },
+                    task: {
+                      type: "string",
+                      description:
+                        "到期時要執行的任務，必須是獨立完整的指示，包含人名、事件、地點等所有必要資訊，不可使用「他」「那件事」「剛才」等依賴對話上下文的詞，例如「提醒小明去開會」「搜尋今天的重大新聞並整理給大家」；delete 時填空字串",
+                    },
+                    runAt: {
+                      type: "string",
+                      description:
+                        "第一次執行時間，台灣時間 YYYY-MM-DD HH:mm；delete 時填空字串",
+                    },
+                    repeat: {
+                      type: "string",
+                      enum: ["none", "daily", "weekly"],
+                      description: "none 只執行一次，daily 每天，weekly 每週",
+                    },
+                  },
+                  required: ["action", "id", "task", "runAt", "repeat"],
+                  additionalProperties: false,
+                },
+              },
+            }),
             ...(isAdmin && {
               settings: {
                 type: "array",
@@ -406,6 +548,7 @@ export async function chat(
             "mention",
             "quickReplies",
             "cards",
+            ...(chatId ? ["schedules"] : []),
             ...(isAdmin ? ["settings"] : []),
           ],
           additionalProperties: false,
@@ -433,6 +576,18 @@ export async function chat(
     // 處理記憶操作
     if (replyMessageObject.memories && replyMessageObject.memories.length > 0) {
       await processMemories(channelData.channelId, replyMessageObject.memories)
+    }
+
+    // 處理排程
+    if (chatId && replyMessageObject.schedules?.length) {
+      await processSchedules(
+        channelData.channelId,
+        chatId,
+        replyMessageObject.schedules,
+        userId,
+        displayName,
+        message
+      )
     }
 
     // 處理設定修改（僅管理員）

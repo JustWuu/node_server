@@ -58,6 +58,30 @@ export interface ReplyMessage {
   mention?: boolean
   quickReplies?: string[]
   cards?: Card[]
+  schedules?: ScheduleAction[]
+}
+
+// AI 回覆中的排程操作，runAt 為 TIME_ZONE 時區的 YYYY-MM-DD HH:mm
+export interface ScheduleAction {
+  action: "add" | "delete"
+  id: string
+  task: string
+  runAt: string
+  repeat: "none" | "daily" | "weekly"
+}
+
+// linebot/{channelId}/schedules/{id}
+export interface Schedule {
+  id: string
+  // 推播對象：群組、多人聊天室或用戶 ID
+  chatId: string
+  task: string
+  // 下次執行時間（毫秒）
+  runAt: number
+  repeat: "none" | "daily" | "weekly"
+  userId: string
+  displayName: string
+  createdAt: number
 }
 
 // 多筆資訊以 Flex 輪播呈現，沒有的欄位為空字串

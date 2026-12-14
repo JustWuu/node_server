@@ -6,6 +6,8 @@ import {
   getDoc,
   getDocs,
   query,
+  where,
+  WhereFilterOp,
   serverTimestamp,
   runTransaction,
   orderBy,
@@ -46,6 +48,25 @@ export async function getCollection(col: string): Promise<any> {
     })
 
     return array
+  } catch (error: any) {
+    console.log("error:", error)
+    return []
+  }
+}
+/**
+ * 依單一欄位條件查詢collection，返回document組成的陣列
+ */
+export async function queryCollection(
+  col: string,
+  field: string,
+  op: WhereFilterOp,
+  value: unknown
+): Promise<any[]> {
+  try {
+    const querySnapshot = await getDocs(
+      query(collection(db, col), where(field, op, value))
+    )
+    return querySnapshot.docs.map((doc) => doc.data())
   } catch (error: any) {
     console.log("error:", error)
     return []

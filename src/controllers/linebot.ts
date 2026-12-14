@@ -21,7 +21,7 @@ import {
 } from "@/utils/useAi.js"
 import { time as getTime } from "@/utils/useTime.js"
 
-const getClientConfig = (channelId: string): ClientConfig => ({
+export const getClientConfig = (channelId: string): ClientConfig => ({
   channelAccessToken: process.env[`CHANNEL_${channelId}_ACCESS_TOKEN`] || "",
 })
 
@@ -107,7 +107,7 @@ const messageToText = async (
 const estimateSpeechDuration = (text: string) =>
   Math.max(1000, text.length * 250)
 
-interface ReplyOptions {
+export interface ReplyOptions {
   // 引用用戶的訊息
   quoteToken?: string
   // @ 提及的用戶
@@ -118,16 +118,15 @@ interface ReplyOptions {
   cards?: Card[]
 }
 
-const reply = async (
+/**
+ * 組出要送出的訊息，回覆（reply）與排程推播（push）共用
+ */
+export const buildMessages = async (
   channelData: ChannelData,
-  replyToken: string,
   message: string,
   type: "text" | "audio" | "image" = "text",
   options: ReplyOptions = {}
 ) => {
-  const client = new messagingApi.MessagingApiClient(
-    getClientConfig(channelData.channelId)
-  )
   const messages: any[] = []
   switch (type) {
     case "text":
@@ -181,9 +180,22 @@ const reply = async (
       })),
     }
   }
+  return messages
+}
+
+const reply = async (
+  channelData: ChannelData,
+  replyToken: string,
+  message: string,
+  type: "text" | "audio" | "image" = "text",
+  options: ReplyOptions = {}
+) => {
+  const client = new messagingApi.MessagingApiClient(
+    getClientConfig(channelData.channelId)
+  )
   return client.replyMessage({
     replyToken: replyToken,
-    messages: messages,
+    messages: await buildMessages(channelData, message, type, options),
   })
 }
 
@@ -324,7 +336,8 @@ const handleEvent = async (
     channelData,
     `${displayName !== "" ? `我是${displayName}，` : ""}${text}`,
     source?.userId || "",
-    displayName
+    displayName,
+    { chatId: getChatId(source) }
   )
   // AI 呼叫失敗（重試後仍過載、逾時等）時不回覆
   if (!chatCompletion) return
