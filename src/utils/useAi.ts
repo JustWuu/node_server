@@ -64,17 +64,44 @@ function isRetryableError(error: unknown): boolean {
 }
 
 /**
- * 暫時性錯誤時等 1 秒重試一次，其他錯誤直接拋出
+ * 暫時性錯誤時重試，其他錯誤直接拋出
+ * 有設定 FALLBACK_MODELS（逗號分隔）時依序改用備用模型立即重試（模型過載時同一模型短時間內多半仍過載），
+ * 否則等 1 秒以同一模型重試一次
  */
-async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn()
-  } catch (error) {
-    if (!isRetryableError(error)) throw error
-    console.log("AI 呼叫失敗，1 秒後重試：", (error as Error).message)
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-    return fn()
+async function withRetry<T>(
+  model: string,
+  fn: (model: string) => Promise<T>
+): Promise<T> {
+  const fallbacks = [
+    ...new Set(
+      (process.env.FALLBACK_MODELS || "")
+        .split(",")
+        .map((m) => m.trim())
+        .filter((m) => m && m !== model)
+    ),
+  ]
+  // 沒有備用模型時以同一模型重試一次
+  const models = fallbacks.length > 0 ? [model, ...fallbacks] : [model, model]
+
+  let lastError: unknown
+  for (const [i, current] of models.entries()) {
+    if (i > 0) {
+      console.log(
+        `AI 呼叫失敗（${models[i - 1]}），改用 ${current} 重試：`,
+        (lastError as Error).message
+      )
+      if (current === models[i - 1]) {
+        await new Promise((resolve) => setTimeout(resolve, 1000))
+      }
+    }
+    try {
+      return await fn(current)
+    } catch (error) {
+      if (!isRetryableError(error)) throw error
+      lastError = error
+    }
   }
+  throw lastError
 }
 
 /**
@@ -90,10 +117,10 @@ async function createJsonResponse(params: {
   // 僅 Gemini 使用，OpenAI 無對應設定
   safetySettings?: ChannelData["safetySettings"]
 }): Promise<string | undefined> {
-  return withRetry(() =>
+  return withRetry(params.model, (model) =>
     aiProvider === "gemini"
-      ? geminiJsonResponse(params)
-      : openaiJsonResponse(params)
+      ? geminiJsonResponse({ ...params, model })
+      : openaiJsonResponse({ ...params, model })
   )
 }
 
@@ -109,11 +136,10 @@ export async function describeImage(
 ): Promise<string | undefined> {
   const prompt =
     "請用繁體中文詳細描述這張圖片的內容，圖中若有文字請完整寫出。只輸出描述本身。"
-  const params = { model: mediaModel(), prompt, data, mimeType }
-  return withRetry(() =>
+  return withRetry(mediaModel(), (model) =>
     aiProvider === "gemini"
-      ? geminiMediaText({ ...params, kind: "image" })
-      : openaiImageText(params)
+      ? geminiMediaText({ model, prompt, data, mimeType, kind: "image" })
+      : openaiImageText({ model, prompt, data, mimeType })
   )
 }
 
@@ -124,10 +150,11 @@ export async function transcribeAudio(
   data: Buffer,
   mimeType: string
 ): Promise<string | undefined> {
-  const text = await withRetry(() =>
+  // OpenAI 轉寫固定使用專用模型，不套用 model 參數
+  const text = await withRetry(mediaModel(), (model) =>
     aiProvider === "gemini"
       ? geminiMediaText({
-          model: mediaModel(),
+          model,
           prompt: "請將這段語音逐字轉寫成文字，只輸出轉寫內容。",
           kind: "audio",
           data,
