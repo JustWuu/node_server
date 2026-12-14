@@ -26,6 +26,22 @@ export function parseLocalTime(value: string): number | undefined {
   return parsed.isValid() ? parsed.valueOf() : undefined
 }
 /**
+ * 每個鐘點（1～12 點）距離現在最近的未來時間對照表，供 AI 查表決定排程時間
+ * AI 自行推算「晚上 11 點說 12 點」常算成隔天中午，因此由程式先算好
+ */
+export function nearestHourTable(): string {
+  const now = dayjs().tz(process.env.TIME_ZONE!)
+  return Array.from({ length: 12 }, (_, i) => {
+    const hour = i + 1
+    // 上午與下午各一個時間點（12 點為 00:00 與 12:00），取今天或明天最近的未來時間
+    const nearest = [hour % 12, (hour % 12) + 12]
+      .flatMap((h) => [0, 1].map((d) => now.add(d, "day").hour(h).minute(0)))
+      .filter((t) => t.isAfter(now))
+      .sort((a, b) => a.valueOf() - b.valueOf())[0]!
+    return `${hour}點→${nearest.format("YYYY-MM-DD HH:mm")}`
+  }).join("、")
+}
+/**
  * 將毫秒轉成 TIME_ZONE 時區的時間字串，預設 YYYY-MM-DD HH:mm
  */
 export function formatLocalTime(
