@@ -2,6 +2,7 @@
   "name": "node_server",
   "type": "module",
   "version": "1.0.0",
+  "packageManager": "pnpm@10.7.1",
   "description": "",
   "main": "index.js",
   "scripts": {
