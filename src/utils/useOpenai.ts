@@ -1,649 +1,102 @@
 import OpenAI, { toFile } from "openai"
-import {
-  ChannelData,
-  MemoryAction,
-  ReplyMessage,
-  SettingChange,
-} from "@/types.js"
-import {
-  getCollection,
-  getDocument,
-  setDocument,
-  getLinebotMessageCollection,
-  addDocument,
-  updateDocument,
-  deleteDocument,
-} from "@/utils/useFirebase.js"
-import { time as getTime, date } from "@/utils/useTime.js"
-import { geminiJsonResponse, geminiMediaText } from "@/utils/useGemini.js"
-
-const aiProvider = process.env.AI_PROVIDER || "openai"
-if (aiProvider !== "openai" && aiProvider !== "gemini") {
-  throw new Error(`AI_PROVIDER 只支援 openai 或 gemini，目前為：${aiProvider}`)
-}
-if (aiProvider === "gemini") {
-  const missing = ["GEMINI_API_KEY", "CHAT_MODEL", "REPLY_CHECK_MODEL"].filter(
-    (key) => !process.env[key]
-  )
-  if (missing.length > 0) {
-    throw new Error(`AI_PROVIDER=gemini 需要設定：${missing.join(", ")}`)
-  }
-}
+import { ChannelData } from "@/types.js"
 
 // 延遲建立，避免 AI_PROVIDER=gemini 且未設定 OPENAI_API_KEY 時啟動失敗
 let openai: OpenAI | undefined
 const getOpenai = () =>
   (openai ??= new OpenAI({
     apiKey: process.env.OPENAI_API_KEY,
-    // 與 Gemini 一致：單次 25 秒、SDK 不自動重試，改由 withRetry 統一重試一次
+    // 與 Gemini 一致：單次 25 秒、SDK 不自動重試，改由 useAi 的 withRetry 統一重試一次
     timeout: 25_000,
     maxRetries: 0,
   }))
 
 /**
- * 暫時性錯誤：模型過載、限流、伺服器錯誤、逾時，重試可能成功
+ * 以 OpenAI Responses API 產生符合 schema 的 JSON 字串
  */
-function isRetryableError(error: unknown): boolean {
-  const { status, name, message } = (error || {}) as {
-    status?: number
-    name?: string
-    message?: string
-  }
-  return (
-    [429, 500, 502, 503, 504].includes(status ?? 0) ||
-    /timeout|timed out/i.test(`${name} ${message}`)
-  )
-}
-
-/**
- * 暫時性錯誤時等 1 秒重試一次，其他錯誤直接拋出
- */
-async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn()
-  } catch (error) {
-    if (!isRetryableError(error)) throw error
-    console.log("AI 呼叫失敗，1 秒後重試：", (error as Error).message)
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-    return fn()
-  }
-}
-
-/**
- * 依 AI_PROVIDER 產生符合 schema 的 JSON 字串
- */
-async function createJsonResponse(params: {
+export async function openaiJsonResponse(params: {
   model: string
   instructions: string
   input: Array<{ role: "user" | "assistant"; content: string }>
   name: string
   schema: { [key: string]: unknown }
   webSearch?: boolean
-  // 僅 Gemini 使用，OpenAI 無對應設定
-  safetySettings?: ChannelData["safetySettings"]
 }): Promise<string | undefined> {
-  return withRetry(async () => {
-    if (aiProvider === "gemini") {
-      return geminiJsonResponse(params)
-    }
-
-    const response = await getOpenai().responses.create({
-      model: params.model,
-      instructions: params.instructions,
-      input: params.input,
-      tools: params.webSearch ? [{ type: "web_search" }] : undefined,
-      text: {
-        format: {
-          type: "json_schema",
-          name: params.name,
-          strict: true,
-          schema: params.schema,
-        },
+  const response = await getOpenai().responses.create({
+    model: params.model,
+    instructions: params.instructions,
+    input: params.input,
+    tools: params.webSearch ? [{ type: "web_search" }] : undefined,
+    text: {
+      format: {
+        type: "json_schema",
+        name: params.name,
+        strict: true,
+        schema: params.schema,
       },
-    })
-
-    return response.output_text?.trim()
+    },
   })
+
+  return response.output_text?.trim()
 }
 
-// 圖片描述、語音轉寫都用便宜的判斷模型
-const mediaModel = () => process.env.REPLY_CHECK_MODEL || "gpt-4.1-nano"
+/**
+ * 將圖片交給 OpenAI，依 prompt 回傳文字（圖片描述）
+ */
+export async function openaiImageText(params: {
+  model: string
+  prompt: string
+  data: Buffer
+  mimeType: string
+}): Promise<string | undefined> {
+  const response = await getOpenai().responses.create({
+    model: params.model,
+    input: [
+      {
+        role: "user",
+        content: [
+          { type: "input_text", text: params.prompt },
+          {
+            type: "input_image",
+            image_url: `data:${params.mimeType};base64,${params.data.toString("base64")}`,
+            detail: "auto",
+          },
+        ],
+      },
+    ],
+  })
+  return response.output_text?.trim()
+}
 
 /**
- * 將圖片轉成文字描述，寫入 history 供後續判斷與對話使用
+ * 語音轉逐字稿；Responses API 不支援音訊輸入，改用轉寫 API
  */
-export async function describeImage(
+export async function openaiTranscribe(
   data: Buffer,
   mimeType: string
-): Promise<string | undefined> {
-  const prompt =
-    "請用繁體中文詳細描述這張圖片的內容，圖中若有文字請完整寫出。只輸出描述本身。"
-  return withRetry(async () => {
-    if (aiProvider === "gemini") {
-      return geminiMediaText({
-        model: mediaModel(),
-        prompt,
-        kind: "image",
-        data,
-        mimeType,
-      })
-    }
-
-    const response = await getOpenai().responses.create({
-      model: mediaModel(),
-      input: [
-        {
-          role: "user",
-          content: [
-            { type: "input_text", text: prompt },
-            {
-              type: "input_image",
-              image_url: `data:${mimeType};base64,${data.toString("base64")}`,
-              detail: "auto",
-            },
-          ],
-        },
-      ],
-    })
-    return response.output_text?.trim()
-  })
-}
-
-/**
- * 將語音轉成逐字稿
- */
-export async function transcribeAudio(
-  data: Buffer,
-  mimeType: string
-): Promise<string | undefined> {
-  const text = await withRetry(async () => {
-    if (aiProvider === "gemini") {
-      return geminiMediaText({
-        model: mediaModel(),
-        prompt: "請將這段語音逐字轉寫成文字，只輸出轉寫內容。",
-        kind: "audio",
-        data,
-        mimeType,
-      })
-    }
-    // OpenAI 的 Responses API 不支援音訊輸入，改用轉寫 API
-    const transcription = await getOpenai().audio.transcriptions.create({
-      file: await toFile(data, "audio.m4a", { type: mimeType }),
-      model: "gpt-4o-mini-transcribe",
-    })
-    return transcription.text
-  })
-  // 轉寫結果的中文字之間可能有空格（實測 Gemini 會輸出「豆 花」），會導致叫名字比對不到
-  return text?.replace(/(?<=[一-鿿])\s+(?=[一-鿿])/g, "").trim()
-}
-
-const safetyThresholds = [
-  "block_low_and_above",
-  "block_medium_and_above",
-  "block_only_high",
-  "block_none",
-  "off",
-]
-
-/**
- * 管理員可透過 AI 修改的設定，key 為 Firestore 欄位路徑
- * 值為允許的選項陣列，或 "string" / "number" / "boolean" 代表型別
- */
-const settingOptions: Record<
-  string,
-  string[] | "string" | "number" | "boolean"
-> = {
-  name: "string",
-  memory: "number",
-  // 切到 [Debug] 後 AI 不會再被呼叫，只能用 Debug End 指令切回
-  mod: ["[Product]", "[Debug]"],
-  voice: "string",
-  systemContent: "string",
-  image: "boolean",
-  chatModel: "string",
-  dallModel: ["dall-e-2", "dall-e-3"],
-  dallSize: ["256x256", "512x512", "1024x1024", "1792x1024", "1024x1792"],
-  dallQuality: ["standard", "hd"],
-  "safetySettings.harassment": safetyThresholds,
-  "safetySettings.hate_speech": safetyThresholds,
-  "safetySettings.sexually_explicit": safetyThresholds,
-  "safetySettings.dangerous_content": safetyThresholds,
-}
-
-/**
- * 將 AI 給的字串值轉成設定值，不合法則回傳 undefined
- */
-function parseSettingValue(
-  key: string,
-  value: string
-): string | number | boolean | undefined {
-  const option = settingOptions[key]
-  if (!option) return undefined
-  if (Array.isArray(option)) return option.includes(value) ? value : undefined
-  if (option === "number") {
-    const num = Number(value)
-    return Number.isInteger(num) && num > 0 ? num : undefined
-  }
-  if (option === "boolean") {
-    return value === "true" ? true : value === "false" ? false : undefined
-  }
-  return value
-}
-
-async function processSettings(
-  channelData: ChannelData,
-  settings: SettingChange[],
-  userId: string,
-  displayName: string,
-  message: string
-): Promise<void> {
-  for (const setting of settings) {
-    const value = parseSettingValue(setting.key, setting.value)
-    if (value === undefined) {
-      console.log(
-        `processSettings 不合法的設定：${setting.key}=${setting.value}`
-      )
-      continue
-    }
-    const before = setting.key
-      .split(".")
-      .reduce<unknown>(
-        (obj, k) => (obj as Record<string, unknown> | undefined)?.[k],
-        channelData
-      )
-    try {
-      await updateDocument("linebot", channelData.channelId, {
-        [setting.key]: value,
-      })
-      await addDocument(`linebot/${channelData.channelId}/systemLogs`, {
-        key: setting.key,
-        before: before ?? null,
-        after: value,
-        reason: setting.reason,
-        userId,
-        displayName,
-        message,
-        createdAt: getTime(),
-      })
-    } catch (error) {
-      console.log(`processSettings ${setting.key} error:`, error)
-    }
-  }
-}
-
-export async function chatGpt(
-  channelData: ChannelData,
-  message: string,
-  userId: string = "",
-  displayName: string = ""
-): Promise<ReplyMessage | undefined> {
-  const time = date()
-  const memoriesText = await getMemories(channelData.channelId)
-
-  // 載入用戶資料
-  let userAnalysisText = ""
-  if (userId) {
-    const userData = await getDocument(
-      `linebot/${channelData.channelId}/users`,
-      userId
-    )
-    if (userData?.analysis) {
-      userAnalysisText = `\n\n你對當前用戶「${displayName || userId}」的分析：${userData.analysis}`
-    }
-  }
-
-  const input: Array<{ role: "user" | "assistant"; content: string }> = []
-
-  const channelHistory = await getLinebotMessageCollection(
-    `linebot/${channelData.channelId}/history`,
-    channelData.memory
-  )
-  const historyContent = channelHistory.map((doc) => doc.message).join("<br>")
-  input.unshift({
-    role: "user",
-    content: `近${channelData.memory}筆對話紀錄(一個<br>代表一句的結束)：${historyContent}`,
-  })
-
-  input.push({ role: "user", content: message })
-
-  // 僅管理員可透過 AI 修改設定
-  const isAdmin = !!userId && userId === process.env.ADMIN_UID
-  let settingsText = ""
-  if (isAdmin) {
-    // channelId 不可修改，不提供給 AI
-    const currentSettings = { ...channelData, channelId: undefined }
-    const optionsText = Object.entries(settingOptions)
-      .map(
-        ([key, option]) =>
-          `${key}: ${Array.isArray(option) ? option.join(" | ") : option}`
-      )
-      .join("\n")
-    settingsText = `\n\n當前用戶是管理員。只有在管理員明確要求修改機器人設定時，才透過 settings 欄位修改，否則 settings 回空陣列。\n目前設定：${JSON.stringify(currentSettings)}\n可修改的設定與允許的值（value 一律以字串表示）：\n${optionsText}`
-  }
-
-  try {
-    const replyMessage =
-      (await createJsonResponse({
-        model: process.env.CHAT_MODEL || channelData.chatModel,
-        instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}${settingsText}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。`,
-        input,
-        webSearch: true,
-        safetySettings: channelData.safetySettings,
-        name: "schema",
-        schema: {
-          type: "object",
-          properties: {
-            type: {
-              type: "string",
-              description: "面對該提問的回覆，最好的呈現方式。",
-              // Gemini 模式不支援產圖
-              enum:
-                aiProvider === "gemini"
-                  ? ["text", "audio"]
-                  : ["text", "audio", "image"],
-            },
-            message: {
-              type: "string",
-              description: "回覆的內容。",
-            },
-            severity: {
-              type: "string",
-              description:
-                "該提問的嚴重程度，success:一般問答無需特別注意、help:無法完全解答或提問中帶有煩躁不滿，需人工處理、warn:該問答中含有個人隱私或稍微超出範圍，需注意、danger:問答內容嚴重超出範圍，需特別注意",
-              enum: ["success", "help", "warn", "danger"],
-            },
-            memories: {
-              type: "array",
-              description: "需要記住/修改/刪除的長期記憶事項，沒有則回空陣列",
-              items: {
-                type: "object",
-                properties: {
-                  action: {
-                    type: "string",
-                    enum: ["add", "update", "delete"],
-                  },
-                  id: {
-                    type: "string",
-                    description: "update/delete 時帶入記憶ID，add 時填空字串",
-                  },
-                  content: {
-                    type: "string",
-                    description: "記憶內容，delete 時填空字串",
-                  },
-                },
-                required: ["action", "id", "content"],
-                additionalProperties: false,
-              },
-            },
-            userAnalysis: {
-              type: "string",
-              description:
-                "根據本次對話更新對當前用戶的分析（個性、偏好、互動模式等），無需更新則填空字串",
-            },
-            mention: {
-              type: "boolean",
-              description:
-                "群組中是否要 @ 提及發話者（會通知對方），僅在需要對方特別注意時使用，一般回覆為 false",
-            },
-            quickReplies: {
-              type: "array",
-              description:
-                "提供給用戶點選的快速回覆選項（每項 20 字以內，最多 4 項），例如可選擇的答案或延伸問題；不需要時回空陣列",
-              items: { type: "string" },
-            },
-            cards: {
-              type: "array",
-              description:
-                "需要列出 2 筆以上的資訊時（例如店家、新聞、行程、商品）以卡片呈現，最多 5 張，message 則簡短帶出卡片內容；一般聊天回空陣列",
-              items: {
-                type: "object",
-                properties: {
-                  title: { type: "string", description: "標題，20 字以內" },
-                  description: {
-                    type: "string",
-                    description: "簡短說明，60 字以內",
-                  },
-                  url: {
-                    type: "string",
-                    description: "相關網頁的 https 連結，沒有則填空字串",
-                  },
-                  imageUrl: {
-                    type: "string",
-                    description:
-                      "搜尋結果中實際存在的 https 圖片連結（jpg、png），不確定時填空字串，禁止自行編造",
-                  },
-                },
-                required: ["title", "description", "url", "imageUrl"],
-                additionalProperties: false,
-              },
-            },
-            ...(isAdmin && {
-              settings: {
-                type: "array",
-                description: "管理員明確要求修改的機器人設定，沒有則回空陣列",
-                items: {
-                  type: "object",
-                  properties: {
-                    key: {
-                      type: "string",
-                      enum: Object.keys(settingOptions),
-                    },
-                    value: {
-                      type: "string",
-                      description:
-                        '新的值，數字如 "5"，布林值為 "true" 或 "false"',
-                    },
-                    reason: {
-                      type: "string",
-                      description: "修改原因",
-                    },
-                  },
-                  required: ["key", "value", "reason"],
-                  additionalProperties: false,
-                },
-              },
-            }),
-          },
-          required: [
-            "type",
-            "message",
-            "severity",
-            "memories",
-            "userAnalysis",
-            "mention",
-            "quickReplies",
-            "cards",
-            ...(isAdmin ? ["settings"] : []),
-          ],
-          additionalProperties: false,
-        },
-      })) || "undefined"
-    const replyMessageObject: ReplyMessage = JSON.parse(replyMessage)
-
-    // Helper to sanitize markdown links and messy URLs for LINE-friendly plain text
-    const sanitizeLineMessage = (text: string): string => {
-      let cleaned = text
-      // 1. Replace markdown links [text](url) with just the URL
-      cleaned = cleaned.replace(/\[.*?\]\((https?:\/\/[^\s)]+)\)/g, "$1")
-      // 2. Remove parentheses around URLs: (https://...)
-      cleaned = cleaned.replace(/\((https?:\/\/[^\s)]+)\)/g, "$1")
-      // 3. Remove utm tracking parameters to keep it clean
-      cleaned = cleaned.replace(/(\?|&)?utm_[^&\s]+/g, "")
-      // 4. Remove trailing ? or & if any after stripping utm
-      cleaned = cleaned.replace(/(\?|&)$/g, "")
-      return cleaned
-    }
-
-    // Clean the message content
-    replyMessageObject.message = sanitizeLineMessage(replyMessageObject.message)
-
-    // 處理記憶操作
-    if (replyMessageObject.memories && replyMessageObject.memories.length > 0) {
-      await processMemories(channelData.channelId, replyMessageObject.memories)
-    }
-
-    // 處理設定修改（僅管理員）
-    if (isAdmin && replyMessageObject.settings?.length) {
-      await processSettings(
-        channelData,
-        replyMessageObject.settings,
-        userId,
-        displayName,
-        message
-      )
-    }
-
-    // 更新用戶分析
-    if (userId && replyMessageObject.userAnalysis) {
-      const userCol = `linebot/${channelData.channelId}/users`
-      const userData = await getDocument(userCol, userId)
-      if (userData) {
-        await updateDocument(userCol, userId, {
-          displayName: displayName || userData.displayName,
-          analysis: replyMessageObject.userAnalysis,
-        })
-      } else {
-        await setDocument(userCol, userId, {
-          displayName,
-          userId,
-          analysis: replyMessageObject.userAnalysis,
-          createdAt: getTime(),
-        })
-      }
-    }
-
-    return replyMessageObject
-  } catch (error: any) {
-    // 失敗時不回覆，由呼叫端略過
-    console.log("chatGpt error:", error)
-    return undefined
-  }
-}
-
-async function getMemories(channelId: string): Promise<string> {
-  try {
-    const memories = await getCollection(`linebot/${channelId}/memories`)
-    if (memories.length === 0) return ""
-    return memories
-      .map((doc: any) => `[id:${doc.id}] ${doc.content}`)
-      .join("\n")
-  } catch {
-    return ""
-  }
-}
-
-async function processMemories(
-  channelId: string,
-  memories: MemoryAction[]
-): Promise<void> {
-  for (const mem of memories) {
-    const col = `linebot/${channelId}/memories`
-    try {
-      switch (mem.action) {
-        case "add":
-          await addDocument(col, { content: mem.content, createdAt: getTime() })
-          break
-        case "update":
-          await updateDocument(col, mem.id, { content: mem.content })
-          break
-        case "delete":
-          await deleteDocument(col, mem.id)
-          break
-      }
-    } catch (error: any) {
-      console.log(`processMemories ${mem.action} error:`, error)
-    }
-  }
-}
-
-export async function shouldReply(
-  channelData: ChannelData,
-  currentMessage: string = ""
-): Promise<boolean> {
-  try {
-    const channelHistory = await getLinebotMessageCollection(
-      `linebot/${channelData.channelId}/history`,
-      channelData.memory
-    )
-    const historyContent = channelHistory.map((doc) => doc.message).join("\n")
-    const fullContext = currentMessage
-      ? `${historyContent}\n${currentMessage}`
-      : historyContent
-
-    const responseText = await createJsonResponse({
-      model: process.env.REPLY_CHECK_MODEL || "gpt-4.1-nano",
-      safetySettings: channelData.safetySettings,
-      instructions: `你是群組對話的活躍成員。
-        判斷標準調整如下：
-        1. 需要回覆 (true)：
-          - 有人直接提問或尋求建議。
-          - 有人對你之前的發言做出「強烈情感反應」（如：Don't!, No way!, 真的假的）。
-          - 對話出現冷場，但之前的內容很有趣可以延續。
-          - 用戶語氣帶有戲劇性、幽默感，需要你接梗。
-          - 根據前後文用戶明顯是在與你接續對話時。
-        2. 不需要回覆 (false)：
-          - 僅有貼圖（若無法解析）。
-          - 完全無意義的亂碼。
-          - 明顯不是在跟你說話的訊息（如：完全不相關的話題，或是明確在對其他人說話）。
-        注意：即使訊息很短（如 "Don't"），只要它帶有強烈情緒或是在接你的話，就應該回覆。`,
-      input: [
-        {
-          role: "user",
-          content: `以下是近期對話紀錄：\n${fullContext}\n\n最後一則訊息是否需要有人回覆？`,
-        },
-      ],
-      name: "should_reply",
-      schema: {
-        type: "object",
-        properties: {
-          reply: {
-            type: "boolean",
-            description: "是否需要回覆，true 代表需要，false 代表不需要",
-          },
-        },
-        required: ["reply"],
-        additionalProperties: false,
-      },
-    })
-
-    const result = JSON.parse(responseText || '{"reply":false}')
-
-    // 如果 AI 說不回，但我希望他有 10% 的機率主動插話（增加活潑度）
-    if (!result.reply && Math.random() < 0.1) {
-      return true
-    }
-
-    return result.reply
-  } catch (error: any) {
-    console.log("shouldReply error:", error)
-    return false
-  }
-}
-
-export async function dallE(
-  channelData: ChannelData,
-  message: string
 ): Promise<string> {
-  try {
-    const response = await getOpenai().images.generate({
-      model: channelData.dallModel,
-      prompt: message,
-      size: channelData.dallSize,
-      quality: channelData.dallQuality,
-      n: 1,
-    })
+  const transcription = await getOpenai().audio.transcriptions.create({
+    file: await toFile(data, "audio.m4a", { type: mimeType }),
+    model: "gpt-4o-mini-transcribe",
+  })
+  return transcription.text
+}
 
-    const image_url = response.data?.[0]?.url
-
-    await addDocument(`linebot/${channelData.channelId}/images`, {
-      message: message,
-      reply: image_url,
-      createdAt: getTime(),
-    })
-
-    return image_url!
-  } catch (error: any) {
-    console.log("error:", error)
-    return "undefined"
-  }
+/**
+ * 以 DALL-E 產生圖片，回傳圖片網址
+ */
+export async function openaiImage(params: {
+  model: ChannelData["dallModel"]
+  prompt: string
+  size: ChannelData["dallSize"]
+  quality: ChannelData["dallQuality"]
+}): Promise<string | undefined> {
+  const response = await getOpenai().images.generate({
+    model: params.model,
+    prompt: params.prompt,
+    size: params.size,
+    quality: params.quality,
+    n: 1,
+  })
+  return response.data?.[0]?.url
 }

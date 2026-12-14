@@ -13,12 +13,12 @@ import {
   addDocument,
 } from "@/utils/useFirebase.js"
 import {
-  chatGpt,
+  chat,
   dallE,
   shouldReply,
   describeImage,
   transcribeAudio,
-} from "@/utils/useOpenai.js"
+} from "@/utils/useAi.js"
 import { time as getTime } from "@/utils/useTime.js"
 
 const getClientConfig = (channelId: string): ClientConfig => ({
@@ -314,7 +314,7 @@ const eventHandler = async (
   const displayName = await getDisplayName(channelId, source)
 
   // start chat
-  const chatCompletion = await chatGpt(
+  const chatCompletion = await chat(
     channelData,
     `${displayName !== "" ? `我是${displayName}，` : ""}${text}`,
     source?.userId || "",
