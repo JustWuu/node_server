@@ -6,11 +6,11 @@ import {
   getDoc,
   getDocs,
   query,
-  where,
   serverTimestamp,
   runTransaction,
   orderBy,
   limit,
+  writeBatch,
 } from "firebase/firestore"
 import { generateRandomString } from "@/utils/useRandom.js"
 
@@ -31,14 +31,11 @@ const errorMessage = {
 }
 
 /**
- * 返回整個collection下的document組成的陣列，有完整的查詢功能
+ * 返回整個collection下的document組成的陣列
  */
-// 所有資料中都有state欄位，刪除時不會真刪除，而是設為delete做假刪除
 export async function getCollection(col: string): Promise<any> {
   try {
-    const querySnapshot = await getDocs(
-      query(collection(db, col), where("state", "!=", "delete"))
-    )
+    const querySnapshot = await getDocs(collection(db, col))
     const array: object[] = []
     querySnapshot.forEach((doc) => {
       if (doc.data()) {
@@ -164,6 +161,20 @@ export async function deleteDocument(
 
     throw errorMessage[`${errorCode}`] + `(${col}/${document})`
   }
+}
+
+/**
+ * 刪除整個collection下的所有document，回傳刪除筆數
+ */
+export async function deleteCollection(col: string): Promise<number> {
+  const querySnapshot = await getDocs(collection(db, col))
+  // writeBatch 單次上限 500 筆
+  for (let i = 0; i < querySnapshot.docs.length; i += 500) {
+    const batch = writeBatch(db)
+    querySnapshot.docs.slice(i, i + 500).forEach((d) => batch.delete(d.ref))
+    await batch.commit()
+  }
+  return querySnapshot.size
 }
 
 /**

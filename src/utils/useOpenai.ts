@@ -90,7 +90,7 @@ const settingOptions: Record<
 > = {
   name: "string",
   memory: "number",
-  mod: ["[Product]", "[Debug]", "[System]", "[Message]"],
+  mod: ["[Product]", "[Debug]", "[System]"],
   voice: "string",
   systemContent: "string",
   image: "boolean",
@@ -188,20 +188,6 @@ export async function chatGpt(
 
   const input: Array<{ role: "user" | "assistant"; content: string }> = []
 
-  const channelMessages = await getLinebotMessageCollection(
-    `linebot/${channelData.channelId}/messages`,
-    channelData.memory
-  )
-  channelMessages.forEach((doc) => {
-    input.unshift({
-      role: "assistant",
-      content: doc.reply,
-    })
-    input.unshift({
-      role: "user",
-      content: doc.message,
-    })
-  })
   const channelHistory = await getLinebotMessageCollection(
     `linebot/${channelData.channelId}/history`,
     channelData.memory
@@ -379,12 +365,6 @@ export async function chatGpt(
         })
       }
     }
-
-    await addDocument(`linebot/${channelData.channelId}/messages`, {
-      message: message,
-      reply: replyMessage,
-      createdAt: getTime(),
-    })
 
     return replyMessageObject
   } catch (error: any) {

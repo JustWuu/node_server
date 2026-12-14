@@ -136,18 +136,6 @@ const eventHandler = async (
           break
         }
       }
-      case "Message Set": {
-        if (channelData.mod == "[Debug]") {
-          await updateDocument("linebot", channelId, { mod: "[Message]" })
-          return reply(
-            channelData,
-            event.replyToken,
-            "UID Correct! Now [Message], You Can Set audio or text"
-          )
-        } else {
-          break
-        }
-      }
       case "Console Config": {
         return reply(
           channelData,
