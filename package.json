@@ -32,6 +32,7 @@
     "typescript": "^5.3.3"
   },
   "dependencies": {
+    "@google/genai": "^3.9.0",
     "@line/bot-sdk": "^9.2.2",
     "axios": "^1.7.2",
     "dotenv": "^16.4.5",

@@ -18,6 +18,27 @@ export interface ChannelData {
     | null
     | undefined
   dallQuality: "standard" | "hd"
+  // 僅 Gemini 使用，未設定的類別採用 Gemini 預設
+  safetySettings?: Partial<Record<SafetyCategory, SafetyThreshold>>
+}
+
+export type SafetyCategory =
+  | "harassment"
+  | "hate_speech"
+  | "sexually_explicit"
+  | "dangerous_content"
+
+export type SafetyThreshold =
+  | "block_low_and_above"
+  | "block_medium_and_above"
+  | "block_only_high"
+  | "block_none"
+  | "off"
+
+export interface SettingChange {
+  key: string
+  value: string
+  reason: string
 }
 
 export interface MemoryAction {
@@ -32,4 +53,5 @@ export interface ReplyMessage {
   severity?: "success" | "help" | "warn" | "danger"
   memories?: MemoryAction[]
   userAnalysis?: string
+  settings?: SettingChange[]
 }
