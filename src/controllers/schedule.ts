@@ -49,6 +49,7 @@ async function runSchedule(channelData: ChannelData, schedule: Schedule) {
     mentionUserId: isGroup && result.mention ? schedule.userId : undefined,
     quickReplies: result.quickReplies,
     cards: result.cards,
+    mood: result.mood,
   })
   await new messagingApi.MessagingApiClient(
     getClientConfig(channelData.channelId)

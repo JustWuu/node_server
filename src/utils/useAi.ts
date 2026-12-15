@@ -722,6 +722,12 @@ export async function chat(
             description:
               "群組中是否要 @ 提及發話者（會通知對方），僅在需要對方特別注意時使用，一般回覆為 false",
           },
+          mood: {
+            type: "string",
+            enum: ["normal", "happy", "angry", "shy", "sad", "translator"],
+            description:
+              "你說這句話時的情緒，會顯示在你的名稱旁：happy 開心、angry 生氣、shy 害羞、sad 難過、translator 正在幫人翻譯；沒有特別情緒時填 normal",
+          },
           quickReplies: {
             type: "array",
             description:
@@ -860,6 +866,7 @@ export async function chat(
           "memories",
           "userAnalysis",
           "mention",
+          "mood",
           "quickReplies",
           "cards",
           ...(chatId ? ["muteAction"] : []),

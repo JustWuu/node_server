@@ -5,12 +5,14 @@ import {
   messagingApi,
   webhook,
 } from "@line/bot-sdk"
+import { existsSync } from "fs"
 import { deleteField } from "firebase/firestore"
 import {
   Card,
   ChannelData,
   ChatMember,
   DirectMessage,
+  Mood,
   MuteState,
 } from "@/types.js"
 import { buildCardsMessage } from "@/utils/useFlex.js"
@@ -335,6 +337,16 @@ export interface ReplyOptions {
   notes?: string
   // 語音以唱歌的語氣產生
   sing?: boolean
+  // 依情緒在名稱旁標示，例如「豆花（開心）」；normal 或未提供時用原本的名稱
+  mood?: Mood
+}
+
+const MOOD_LABELS: Record<Exclude<Mood, "normal">, string> = {
+  happy: "開心",
+  angry: "生氣",
+  shy: "害羞",
+  sad: "難過",
+  translator: "翻譯員",
 }
 
 /**
@@ -420,6 +432,19 @@ export const buildMessages = async (
         action: { type: "message", label: text.slice(0, 20), text },
       })),
     }
+  }
+  if (options.mood && options.mood !== "normal") {
+    // LINE 的 sender 可逐則訊息覆寫顯示名稱（最多 20 字）與頭像
+    const name = `${channelData.name}（${MOOD_LABELS[options.mood]}）`.slice(
+      0,
+      20
+    )
+    // 頭像放在 public/avatars/{mood}.png；沒有該情緒的圖片或未設定 AVATAR_URL 時維持原本的頭像
+    const iconUrl =
+      process.env.AVATAR_URL && existsSync(`public/avatars/${options.mood}.png`)
+        ? `${process.env.AVATAR_URL}/${options.mood}.png`
+        : undefined
+    messages.forEach((m) => (m.sender = { name, iconUrl }))
   }
   return messages
 }
@@ -750,6 +775,7 @@ const handleEvent = async (
     cards: chatCompletion.cards,
     notes,
     sing: singRequested,
+    mood: chatCompletion.mood,
   }
 
   // 明確要求時一定用語音；回覆含網址時改用文字，語音唸不出可點的連結
@@ -767,6 +793,7 @@ const handleEvent = async (
     return reply(channelData, event.replyToken, meme.url, "meme", {
       quickReplies: options.quickReplies,
       notes,
+      mood: options.mood,
     })
   } else if (replyType == "text") {
     return reply(

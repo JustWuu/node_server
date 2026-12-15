@@ -68,7 +68,11 @@ export interface ReplyMessage {
   muteAction?: "none" | "mute" | "unmute"
   // 想以梗圖回覆時，要表達的台詞或關鍵詞；空陣列代表不用梗圖
   memeKeywords?: string[]
+  // 這則回覆的情緒，顯示在機器人名稱旁（例如「豆花（開心）」）
+  mood?: Mood
 }
+
+export type Mood = "normal" | "happy" | "angry" | "shy" | "sad" | "translator"
 
 // linebot/{channelId}/chats/{chatId} 的 mute：被要求安靜的狀態
 export interface MuteState {
