@@ -196,6 +196,9 @@ export async function describeImage(
  */
 // 語音回覆的語氣：豆花是台灣的年輕女孩
 const SPEECH_STYLE = "台灣口音的年輕女孩，活潑可愛、撒嬌的語氣"
+// 被要求唱歌時的語氣；語音模型無法真的唱，實測此說法最接近帶旋律的唱法
+const SING_STYLE =
+  "台灣口音的年輕女孩，用唱歌的方式、帶著旋律把歌詞唱出來，不要用念的"
 const OPENAI_VOICES = [
   "alloy",
   "ash",
@@ -213,11 +216,14 @@ const OPENAI_VOICES = [
  * 文字轉語音（mp3），供 LINE 語音訊息使用
  * voice 為機器人設定的聲音；不是該 provider 的聲音時改用預設（Gemini：Zephyr，OpenAI：coral）
  * FALLBACK_MODELS 為對話模型不能用來產生語音，暫時性錯誤時以同一模型重試一次
+ * sing 為 true 時以唱歌的語氣產生
  */
 export async function textToSpeech(
   text: string,
-  voice: string
+  voice: string,
+  sing = false
 ): Promise<Buffer> {
+  const style = sing ? SING_STYLE : SPEECH_STYLE
   const call = () =>
     aiProvider === "gemini"
       ? geminiSpeech({
@@ -225,13 +231,13 @@ export async function textToSpeech(
           text,
           // Gemini 聲音名稱為單一英文字（例如 Zephyr），舊的 Azure 名稱（zh-TW-xxxNeural）不適用
           voice: /^[A-Za-z]+$/.test(voice) ? voice : "Zephyr",
-          style: SPEECH_STYLE,
+          style,
         })
       : openaiSpeech({
           model: process.env.TTS_MODEL || "gpt-4o-mini-tts",
           text,
           voice: OPENAI_VOICES.includes(voice) ? voice : "coral",
-          style: SPEECH_STYLE,
+          style,
         })
   try {
     return await call()

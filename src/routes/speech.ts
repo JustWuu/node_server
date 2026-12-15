@@ -8,12 +8,19 @@ const speechRouter: Application = Router()
 speechRouter.get(
   "/:voice/:text",
   async (req: Request, res: Response): Promise<Response> => {
+    const sing = req.query.sing === "1"
     // 只接受機器人自己產生的網址，簽章不符時不呼叫語音模型
-    if (!verifySpeechUrl(req.params.voice!, req.params.text!, req.query.sig)) {
+    if (
+      !verifySpeechUrl(req.params.voice!, req.params.text!, req.query.sig, sing)
+    ) {
       return res.status(403).json({ status: "forbidden" })
     }
     try {
-      const audio = await textToSpeech(req.params.text!, req.params.voice!)
+      const audio = await textToSpeech(
+        req.params.text!,
+        req.params.voice!,
+        sing
+      )
       return res
         .set({ "Content-Type": "audio/mpeg", "Content-Length": audio.length })
         .send(audio)

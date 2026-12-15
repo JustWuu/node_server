@@ -193,9 +193,10 @@ const QUIET_REQUEST =
 const QUIET_NEGATION = /(不要|不用|別|不必)(閉嘴|安靜|靜音)/
 
 // 明確要求用語音回覆的關鍵字（排除「不要用語音」等否定說法）
-const VOICE_REQUEST =
-  /語音|[唸念講說唱]給我聽|用[講說唱]的|聽(聽)?你的聲音/
+const VOICE_REQUEST = /語音|[唸念講說唱]給我聽|用[講說唱]的|聽(聽)?你的聲音/
 const VOICE_NEGATION = /(不要|不用|別)(用)?(語音|[唸念講說唱])/
+// 要求唱歌（只比對「唱歌」「唱首」等說法，避免「演唱會」誤觸發）
+const SING_REQUEST = /唱(歌|首|一首|個|一下|段|一段|給我聽)|用唱的/
 
 // 被要求安靜的分鐘數，依 24 小時內第幾次被要求遞增（次數兩種來源共用）
 // 關鍵字由程式判斷，容易被隨口一句觸發，因此時間較短；AI 判斷的較長
@@ -313,6 +314,8 @@ export interface ReplyOptions {
   cards?: Card[]
   // 系統附註（例如私訊結果），文字訊息附在內文後，其他類型另送一則文字
   notes?: string
+  // 語音以唱歌的語氣產生
+  sing?: boolean
 }
 
 /**
@@ -350,7 +353,7 @@ export const buildMessages = async (
       }
       break
     case "audio": {
-      const audioUrl = speechUrl(channelData.voice, message)
+      const audioUrl = speechUrl(channelData.voice, message, options.sing)
       // 未設定 SPEECH_SECRET 或 SPEECH_URL 時無法產生可播放的語音，改送文字
       messages.push(
         audioUrl
@@ -561,8 +564,11 @@ const handleEvent = async (
     isGroup && QUIET_REQUEST.test(text) && !QUIET_NEGATION.test(text)
   // 明確要求語音由程式判斷；去掉語音訊息轉寫的「[語音]」前綴，避免傳語音就被當成要求
   const spokenText = text.replace(/^\[語音\]/, "")
+  const singRequested =
+    SING_REQUEST.test(spokenText) && !VOICE_NEGATION.test(spokenText)
   const voiceRequested =
-    VOICE_REQUEST.test(spokenText) && !VOICE_NEGATION.test(spokenText)
+    singRequested ||
+    (VOICE_REQUEST.test(spokenText) && !VOICE_NEGATION.test(spokenText))
 
   if (channelData.mod !== "[Debug]") {
     if (callName || memeRequested || quietKeyword) {
@@ -626,9 +632,11 @@ const handleEvent = async (
     ? "有人要求你安靜，muteAction 填 mute，只用你的語氣簡短回一句表示收到（10 字以內）。"
     : !callName && mute?.timid && !muted
       ? "你剛結束一段被要求安靜的時間，這次是你主動開口：請先小心、怯生生地詢問大家現在可以說話了嗎，不要直接長篇發言。"
-      : voiceRequested
-        ? "對方要你用語音回覆，type 填 audio，message 寫成適合直接唸出來的口語內容，不要放網址。"
-        : undefined
+      : singRequested
+        ? "對方要你唱歌，type 填 audio，message 只寫要唱的歌詞（4～8 句，自己即興編寫；對方指定歌曲時改編成你自己的版本），不要寫旁白、說明或網址。"
+        : voiceRequested
+          ? "對方要你用語音回覆，type 填 audio，message 寫成適合直接唸出來的口語內容，不用刻意縮短（150 字以內），不要放網址。"
+          : undefined
 
   // start chat
   const chatCompletion = await chat(
@@ -715,6 +723,7 @@ const handleEvent = async (
     quickReplies: chatCompletion.quickReplies,
     cards: chatCompletion.cards,
     notes,
+    sing: singRequested,
   }
 
   // 明確要求時一定用語音；回覆含網址時改用文字，語音唸不出可點的連結
