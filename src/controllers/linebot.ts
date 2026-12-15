@@ -192,6 +192,11 @@ const QUIET_REQUEST =
   /閉嘴|安靜|不要(再)?(講|說)話|別(再)?(講|說)話|好吵|吵死|靜音|shut\s*up/i
 const QUIET_NEGATION = /(不要|不用|別|不必)(閉嘴|安靜|靜音)/
 
+// 明確要求用語音回覆的關鍵字（排除「不要用語音」等否定說法）
+const VOICE_REQUEST =
+  /語音|[唸念講說唱]給我聽|用[講說唱]的|聽(聽)?你的聲音/
+const VOICE_NEGATION = /(不要|不用|別)(用)?(語音|[唸念講說唱])/
+
 // 被要求安靜的分鐘數，依 24 小時內第幾次被要求遞增（次數兩種來源共用）
 // 關鍵字由程式判斷，容易被隨口一句觸發，因此時間較短；AI 判斷的較長
 const MUTE_MINUTES = {
@@ -554,6 +559,10 @@ const handleEvent = async (
   // 明確要求安靜由程式判斷：AI 常因人格設定頂嘴而不回傳 mute
   const quietKeyword =
     isGroup && QUIET_REQUEST.test(text) && !QUIET_NEGATION.test(text)
+  // 明確要求語音由程式判斷；去掉語音訊息轉寫的「[語音]」前綴，避免傳語音就被當成要求
+  const spokenText = text.replace(/^\[語音\]/, "")
+  const voiceRequested =
+    VOICE_REQUEST.test(spokenText) && !VOICE_NEGATION.test(spokenText)
 
   if (channelData.mod !== "[Debug]") {
     if (callName || memeRequested || quietKeyword) {
@@ -617,7 +626,9 @@ const handleEvent = async (
     ? "有人要求你安靜，muteAction 填 mute，只用你的語氣簡短回一句表示收到（10 字以內）。"
     : !callName && mute?.timid && !muted
       ? "你剛結束一段被要求安靜的時間，這次是你主動開口：請先小心、怯生生地詢問大家現在可以說話了嗎，不要直接長篇發言。"
-      : undefined
+      : voiceRequested
+        ? "對方要你用語音回覆，type 填 audio，message 寫成適合直接唸出來的口語內容，不要放網址。"
+        : undefined
 
   // start chat
   const chatCompletion = await chat(
@@ -706,6 +717,15 @@ const handleEvent = async (
     notes,
   }
 
+  // 明確要求時一定用語音；回覆含網址時改用文字，語音唸不出可點的連結
+  const replyType =
+    chatCompletion.type === "image"
+      ? "image"
+      : (voiceRequested || chatCompletion.type === "audio") &&
+          !/https?:\/\//.test(chatCompletion.message)
+        ? "audio"
+        : "text"
+
   // start reply
   if (meme) {
     // 梗圖只送圖；系統標記另送一則文字
@@ -713,7 +733,7 @@ const handleEvent = async (
       quickReplies: options.quickReplies,
       notes,
     })
-  } else if (chatCompletion.type == "text") {
+  } else if (replyType == "text") {
     return reply(
       channelData,
       event.replyToken,
@@ -721,7 +741,7 @@ const handleEvent = async (
       "text",
       options
     )
-  } else if (chatCompletion.type == "audio") {
+  } else if (replyType == "audio") {
     return reply(
       channelData,
       event.replyToken,
@@ -729,7 +749,7 @@ const handleEvent = async (
       "audio",
       options
     )
-  } else if (chatCompletion.type == "image") {
+  } else if (replyType == "image") {
     if (channelData.image) {
       return reply(
         channelData,

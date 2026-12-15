@@ -641,7 +641,8 @@ export async function chat(
           properties: {
             type: {
               type: "string",
-              description: "面對該提問的回覆，最好的呈現方式。",
+              description:
+                "面對該提問的回覆，最好的呈現方式。audio 為用你的聲音說出 message：撒嬌、問候（早安、晚安）、簡短的情緒反應、對方傳語音給你、或想讓大家聽聽你的聲音時可以用；查資料、有網址、需要完整說明或超過 100 字的回覆用 text。",
               // Gemini 模式不支援產圖
               enum:
                 aiProvider === "gemini"
