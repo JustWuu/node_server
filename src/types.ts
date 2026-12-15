@@ -126,4 +126,6 @@ export interface Card {
   title: string
   description: string
   imageUrl: string
+  // 店家、景點等地點的地址，有值時「查看」改連到 Google 地圖
+  address: string
 }

@@ -151,6 +151,40 @@ export async function geminiMediaText(params: {
 }
 
 /**
+ * 以 Google 地圖工具查詢位置附近的真實地點，回傳文字清單
+ * 地圖工具不能與 JSON 回覆格式、搜尋工具同時使用，因此在對話前另外查詢
+ */
+export async function geminiNearbyPlaces(params: {
+  model: string
+  prompt: string
+  latitude: number
+  longitude: number
+}): Promise<string | undefined> {
+  const startedAt = Date.now()
+  const interaction = await withThinkingLevel(params.model, (level) =>
+    getAi().interactions.create(
+      {
+        model: params.model,
+        input: params.prompt,
+        tools: [
+          {
+            type: "google_maps",
+            latitude: params.latitude,
+            longitude: params.longitude,
+          },
+        ],
+        generation_config: level ? { thinking_level: level } : undefined,
+        store: false,
+      },
+      { timeout_ms: TIMEOUT_MS, retries: { strategy: "none" } }
+    )
+  )
+  console.log(`gemini ${params.model} ${Date.now() - startedAt}ms (地圖)`)
+
+  return interaction.output_text?.trim()
+}
+
+/**
  * 以 Gemini 語音模型產生 mp3（LINE 語音訊息可直接使用）
  * style 為語氣指示（例如「活潑可愛、撒嬌」），以 speech_metadata 帶入，不會被念出來
  */

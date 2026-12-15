@@ -55,9 +55,12 @@ export async function buildCardsMessage(
   // LINE 限制：圖片網址 2000 字、按鈕網址 1000 字
   const imageUrls = validCards.map((card) => toHttpsUrl(card.imageUrl, 2000))
   // 「查看」按鈕連到 Google 搜尋卡片標題：AI 填的網址常配錯卡片，搜尋結果的轉址連結也會過期
+  // 地點卡片改連 Google 地圖，以店名加地址搜尋，避免連鎖店找到別的分店
   const linkUrls = validCards.map((card) =>
     toHttpsUrl(
-      `https://www.google.com/search?${new URLSearchParams({ q: card.title })}`,
+      card.address
+        ? `https://www.google.com/maps/search/?${new URLSearchParams({ api: "1", query: `${card.title} ${card.address}` })}`
+        : `https://www.google.com/search?${new URLSearchParams({ q: card.title })}`,
       1000
     )
   )

@@ -29,6 +29,7 @@ import {
   shouldReply,
   pickMeme,
   describeImage,
+  describeNearbyPlaces,
   transcribeAudio,
 } from "@/utils/useAi.js"
 import { time as getTime } from "@/utils/useTime.js"
@@ -90,6 +91,24 @@ const messageToText = async (
     case "sticker":
       // keywords 為 LINE 提供的貼圖關鍵字；訊息貼圖則有 text
       return `[貼圖] ${message.keywords?.join("、") || message.text || ""}`.trim()
+    case "location": {
+      // 地址與經緯度一併給 AI，供搜尋附近的地點
+      const place = `${message.title || ""} ${message.address || ""}`.trim()
+      const text = `[位置] ${place}（緯度 ${message.latitude}，經度 ${message.longitude}）`
+      if (!useAi) return text
+      try {
+        // Gemini 先以 Google 地圖查出附近的真實地點，回覆時從中挑選；OpenAI 沒有則回覆時上網搜尋
+        const nearby = await describeNearbyPlaces(
+          message.latitude,
+          message.longitude,
+          place
+        )
+        return nearby ? `${text}\n附近地點（Google 地圖）：\n${nearby}` : text
+      } catch (error) {
+        console.log("describeNearbyPlaces error:", error)
+        return text
+      }
+    }
     case "image": {
       if (!useAi || message.contentProvider.type !== "line") return "[圖片]"
       try {
@@ -571,9 +590,11 @@ const handleEvent = async (
   const voiceRequested =
     singRequested ||
     (VOICE_REQUEST.test(spokenText) && !VOICE_NEGATION.test(spokenText))
+  // 傳位置一定回覆，推薦附近的地點
+  const locationShared = event.message.type === "location"
 
   if (channelData.mod !== "[Debug]") {
-    if (callName || memeRequested || quietKeyword) {
+    if (callName || memeRequested || quietKeyword || locationShared) {
       aiReplied = true
       quietRequested = quietKeyword
     } else if (!muted) {
@@ -639,7 +660,9 @@ const handleEvent = async (
         ? "對方要你唱歌，type 填 audio，message 只寫要唱的歌詞（4～8 句，自己即興編寫；對方指定歌曲時改編成你自己的版本），不要寫旁白、說明或網址。"
         : voiceRequested
           ? "對方要你用語音回覆，type 填 audio，message 寫成適合直接唸出來的口語內容，不用刻意縮短（150 字以內），不要放網址。"
-          : undefined
+          : locationShared
+            ? "對方傳了位置。先依近期對話判斷對方想找什麼（例如餐廳、咖啡廳、景點、停車場、加油站、藥局）；看不出來時推薦附近值得去的地方，美食、咖啡廳、景點各挑幾個。優先從位置訊息附上的附近地點清單挑選，清單沒有合適的類型或沒有附上清單時，上網搜尋該位置附近（步行約 10 分鐘內）的地點。挑 3～5 個以 cards 呈現：title 填名稱，description 填類型、特色與評價，address 填地址；message 簡短帶出推薦。"
+            : undefined
 
   // start chat
   const chatCompletion = await chat(
@@ -782,7 +805,7 @@ const handleEvent = async (
   }
 }
 
-// 各聊天室處理中的圖片、語音；文字等訊息需等它們寫入 history，AI 才看得到先傳的圖片
+// 各聊天室處理中的圖片、語音、位置；文字等訊息需等它們寫入 history，AI 才看得到先傳的圖片
 // 僅存在本機記憶體，Cloud Run 有多台執行個體時無法互相等待
 const pendingMedia = new Map<string, Set<Promise<void>>>()
 const PENDING_MEDIA_TIMEOUT_MS = 15_000
@@ -796,9 +819,12 @@ const getChatId = (source?: webhook.Source) =>
 
 const eventHandler = async (channelId: string, event: webhook.Event) => {
   const chatId = getChatId(event.source)
+  // 需要先呼叫 AI 轉成文字、寫入較慢的訊息（位置要先查附近地點）
   const isMedia =
     event.type === "message" &&
-    (event.message.type === "image" || event.message.type === "audio")
+    (event.message.type === "image" ||
+      event.message.type === "audio" ||
+      event.message.type === "location")
   if (!chatId) return handleEvent(channelId, event, () => {})
 
   if (!isMedia) {

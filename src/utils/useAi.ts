@@ -30,6 +30,7 @@ import {
 import {
   geminiJsonResponse,
   geminiMediaText,
+  geminiNearbyPlaces,
   geminiSpeech,
 } from "@/utils/useGemini.js"
 import { Meme } from "@/utils/useMemes.js"
@@ -191,6 +192,22 @@ export async function describeImage(
           webSearch: true,
         })
       : openaiImageText({ model, prompt, data, mimeType, webSearch: true })
+  )
+}
+
+/**
+ * 查詢位置附近的真實地點（僅 Gemini：以 Google 地圖工具查詢），寫入 history 供對話挑選推薦
+ * OpenAI 沒有地圖工具，回傳 undefined，由對話時上網搜尋
+ */
+export async function describeNearbyPlaces(
+  latitude: number,
+  longitude: number,
+  place: string
+): Promise<string | undefined> {
+  if (aiProvider !== "gemini") return undefined
+  const prompt = `用 Google 地圖查詢這個位置（${place}）附近步行約 10 分鐘內的地點，涵蓋餐廳、咖啡廳、景點、停車場、便利商店等不同類型，共約 15 個。每個地點一行，格式：名稱｜類型｜地址｜評分與特色。只輸出清單。`
+  return withRetry(mediaModel(), (model) =>
+    geminiNearbyPlaces({ model, prompt, latitude, longitude })
   )
 }
 
@@ -728,8 +745,13 @@ export async function chat(
                   description:
                     "搜尋結果中實際存在的 https 圖片連結（jpg、png），不確定時填空字串，禁止自行編造",
                 },
+                address: {
+                  type: "string",
+                  description:
+                    "卡片是店家、餐廳、景點等實際地點時填地址或所在區域（例如「台北市大安區忠孝東路四段」），其他卡片填空字串",
+                },
               },
-              required: ["title", "description", "imageUrl"],
+              required: ["title", "description", "imageUrl", "address"],
               additionalProperties: false,
             },
           },
