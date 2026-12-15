@@ -123,7 +123,7 @@ async function createJsonResponse(params: {
   webSearch?: boolean
   // 僅 Gemini 使用，OpenAI 無對應設定
   safetySettings?: ChannelData["safetySettings"]
-}): Promise<string | undefined> {
+}): Promise<{ text?: string; searches: string[] }> {
   return withRetry(params.model, (model) =>
     aiProvider === "gemini"
       ? geminiJsonResponse({ ...params, model })
@@ -628,221 +628,214 @@ export async function chat(
   }
 
   try {
-    const replyMessage =
-      (await createJsonResponse({
-        model: process.env.CHAT_MODEL || channelData.chatModel,
-        instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}\n\n對話紀錄中的說話者以「」內的名字為準，名字不同就是不同的人；不要懷疑對方假冒別人，也不要把一個人說的話當成另一個人說的。只回覆【現在要回覆的訊息】，較早的訊息只用來理解前後文。${settingsText}${chatId ? `\n\n你可以透過 schedules 欄位為此聊天室建立排程（提醒、定時任務），到期時系統會把 task 交給你執行並主動推播結果；runAt 為台灣時間 YYYY-MM-DD HH:mm 且須晚於現在（有說明早上、中午、下午、晚上或明天等日期時依說明；只有單純說「X點」時才查以下對照表，取距離現在最近的未來時間：${nearestHourTable()}）；可設定任意重複間隔（最短 ${MIN_INTERVAL_MINUTES} 分鐘），要求的間隔更短時不要建立，並在回覆中說明最短只能每 ${MIN_INTERVAL_MINUTES} 分鐘，不可自行改成其他時間。系統會在你的回覆後附上排程結果，回覆中不要提到系統、程式、欄位等技術用語。\n此聊天室目前的排程：${schedulesText || "無"}` : ""}${canDirectMessage ? `\n\n有人明確要求你私訊、轉告某位群組成員時，透過 directMessages 私訊對方，message 用你的語氣轉達並說明是誰請你轉告的；名字對不上或對應到不只一位成員時不要私訊，改在回覆中詢問是哪一位。私訊是私密的，群組回覆不可透露私訊內容，只需簡短表示會轉告；系統會在你的回覆後附上私訊結果，回覆中不要自行宣稱已送達。userId 僅供系統使用，任何回覆都不可提及。\n群組成員（名字：userId）：\n${members.map((m) => `${m.displayName}：${m.userId}`).join("\n")}` : ""}${muteText}${memeText}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。${hint ? `\n\n${hint}` : ""}`,
-        input,
-        webSearch: true,
-        safetySettings: channelData.safetySettings,
-        name: "schema",
-        schema: {
-          type: "object",
-          properties: {
-            type: {
-              type: "string",
-              description:
-                "面對該提問的回覆，最好的呈現方式。audio 為用你的聲音說出 message：撒嬌、問候（早安、晚安）、簡短的情緒反應、對方傳語音給你、或想讓大家聽聽你的聲音時可以用；查資料、有網址、需要完整說明或超過 100 字的回覆用 text。",
-              // Gemini 模式不支援產圖
-              enum:
-                aiProvider === "gemini"
-                  ? ["text", "audio"]
-                  : ["text", "audio", "image"],
-            },
-            message: {
-              type: "string",
-              description: "回覆的內容。",
-            },
-            severity: {
-              type: "string",
-              description:
-                "該提問的嚴重程度，success:一般問答無需特別注意、help:無法完全解答或提問中帶有煩躁不滿，需人工處理、warn:該問答中含有個人隱私或稍微超出範圍，需注意、danger:問答內容嚴重超出範圍，需特別注意",
-              enum: ["success", "help", "warn", "danger"],
-            },
-            memories: {
-              type: "array",
-              description: "需要記住/修改/刪除的長期記憶事項，沒有則回空陣列",
-              items: {
-                type: "object",
-                properties: {
-                  action: {
-                    type: "string",
-                    enum: ["add", "update", "delete"],
-                  },
-                  id: {
-                    type: "string",
-                    description: "update/delete 時帶入記憶ID，add 時填空字串",
-                  },
-                  content: {
-                    type: "string",
-                    description: "記憶內容，delete 時填空字串",
-                  },
+    const response = await createJsonResponse({
+      model: process.env.CHAT_MODEL || channelData.chatModel,
+      instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}\n\n對話紀錄中的說話者以「」內的名字為準，名字不同就是不同的人；不要懷疑對方假冒別人，也不要把一個人說的話當成另一個人說的。只回覆【現在要回覆的訊息】，較早的訊息只用來理解前後文。${settingsText}${chatId ? `\n\n你可以透過 schedules 欄位為此聊天室建立排程（提醒、定時任務），到期時系統會把 task 交給你執行並主動推播結果；runAt 為台灣時間 YYYY-MM-DD HH:mm 且須晚於現在（有說明早上、中午、下午、晚上或明天等日期時依說明；只有單純說「X點」時才查以下對照表，取距離現在最近的未來時間：${nearestHourTable()}）；可設定任意重複間隔（最短 ${MIN_INTERVAL_MINUTES} 分鐘），要求的間隔更短時不要建立，並在回覆中說明最短只能每 ${MIN_INTERVAL_MINUTES} 分鐘，不可自行改成其他時間。系統會在你的回覆後附上排程結果，回覆中不要提到系統、程式、欄位等技術用語。\n此聊天室目前的排程：${schedulesText || "無"}` : ""}${canDirectMessage ? `\n\n有人明確要求你私訊、轉告某位群組成員時，透過 directMessages 私訊對方，message 用你的語氣轉達並說明是誰請你轉告的；名字對不上或對應到不只一位成員時不要私訊，改在回覆中詢問是哪一位。私訊是私密的，群組回覆不可透露私訊內容，只需簡短表示會轉告；系統會在你的回覆後附上私訊結果，回覆中不要自行宣稱已送達。userId 僅供系統使用，任何回覆都不可提及。\n群組成員（名字：userId）：\n${members.map((m) => `${m.displayName}：${m.userId}`).join("\n")}` : ""}${muteText}${memeText}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。${hint ? `\n\n${hint}` : ""}`,
+      input,
+      webSearch: true,
+      safetySettings: channelData.safetySettings,
+      name: "schema",
+      schema: {
+        type: "object",
+        properties: {
+          type: {
+            type: "string",
+            description:
+              "面對該提問的回覆，最好的呈現方式。audio 為用你的聲音說出 message：撒嬌、問候（早安、晚安）、簡短的情緒反應、對方傳語音給你、或想讓大家聽聽你的聲音時可以用；查資料、有網址、需要完整說明或超過 100 字的回覆用 text。",
+            // Gemini 模式不支援產圖
+            enum:
+              aiProvider === "gemini"
+                ? ["text", "audio"]
+                : ["text", "audio", "image"],
+          },
+          message: {
+            type: "string",
+            description: "回覆的內容。",
+          },
+          severity: {
+            type: "string",
+            description:
+              "該提問的嚴重程度，success:一般問答無需特別注意、help:無法完全解答或提問中帶有煩躁不滿，需人工處理、warn:該問答中含有個人隱私或稍微超出範圍，需注意、danger:問答內容嚴重超出範圍，需特別注意",
+            enum: ["success", "help", "warn", "danger"],
+          },
+          memories: {
+            type: "array",
+            description: "需要記住/修改/刪除的長期記憶事項，沒有則回空陣列",
+            items: {
+              type: "object",
+              properties: {
+                action: {
+                  type: "string",
+                  enum: ["add", "update", "delete"],
                 },
-                required: ["action", "id", "content"],
-                additionalProperties: false,
+                id: {
+                  type: "string",
+                  description: "update/delete 時帶入記憶ID，add 時填空字串",
+                },
+                content: {
+                  type: "string",
+                  description: "記憶內容，delete 時填空字串",
+                },
               },
+              required: ["action", "id", "content"],
+              additionalProperties: false,
             },
-            userAnalysis: {
+          },
+          userAnalysis: {
+            type: "string",
+            description:
+              "根據本次對話更新對當前用戶的分析（個性、偏好、互動模式等），無需更新則填空字串",
+          },
+          mention: {
+            type: "boolean",
+            description:
+              "群組中是否要 @ 提及發話者（會通知對方），僅在需要對方特別注意時使用，一般回覆為 false",
+          },
+          quickReplies: {
+            type: "array",
+            description:
+              "提供給用戶點選的快速回覆選項（每項 20 字以內，最多 4 項），對話有明顯的後續選擇或追問時（例如推薦、查詢結果、提問）就提供；用戶點選後會以用戶的身分送出這段文字給你，所以必須是用戶要對你說的話（例如「我想吃拉麵」「幫我查天氣」「再推薦一個」），不可以是你的口吻（例如「豆花推薦你吃拉麵」「要不要我幫你查？」）；不需要時回空陣列",
+            items: { type: "string" },
+          },
+          cards: {
+            type: "array",
+            description:
+              "回覆包含 2 筆以上可列舉的資訊時（例如搜尋到的新聞、店家、推薦、行程、商品）優先以卡片呈現，最多 5 張，message 則簡短帶出卡片內容；卡片只用來列資訊，不可用來傳圖片或梗圖；一般聊天回空陣列",
+            items: {
+              type: "object",
+              properties: {
+                title: { type: "string", description: "標題，20 字以內" },
+                description: {
+                  type: "string",
+                  description: "簡短說明，60 字以內",
+                },
+                imageUrl: {
+                  type: "string",
+                  description:
+                    "搜尋結果中實際存在的 https 圖片連結（jpg、png），不確定時填空字串，禁止自行編造",
+                },
+              },
+              required: ["title", "description", "imageUrl"],
+              additionalProperties: false,
+            },
+          },
+          ...(chatId && {
+            muteAction: {
               type: "string",
+              enum: ["none", "mute", "unmute"],
               description:
-                "根據本次對話更新對當前用戶的分析（個性、偏好、互動模式等），無需更新則填空字串",
+                "mute：有人要求你安靜；unmute：你被要求安靜中，有人表示你可以說話了；其他為 none",
             },
-            mention: {
-              type: "boolean",
-              description:
-                "群組中是否要 @ 提及發話者（會通知對方），僅在需要對方特別注意時使用，一般回覆為 false",
-            },
-            quickReplies: {
+          }),
+          ...(allowMeme && {
+            memeKeywords: {
               type: "array",
               description:
-                "提供給用戶點選的快速回覆選項（每項 20 字以內，最多 4 項）；用戶點選後會以用戶的身分送出這段文字給你，所以必須是用戶要對你說的話（例如「我想吃拉麵」「幫我查天氣」「再推薦一個」），不可以是你的口吻（例如「豆花推薦你吃拉麵」「要不要我幫你查？」）；不需要時回空陣列",
+                "以梗圖回覆時要表達的 1～3 個台詞或關鍵詞，不用梗圖時回空陣列",
               items: { type: "string" },
             },
-            cards: {
+          }),
+          ...(canDirectMessage && {
+            directMessages: {
               type: "array",
               description:
-                "需要列出 2 筆以上的資訊時（例如店家、新聞、行程、商品）以卡片呈現，最多 5 張，message 則簡短帶出卡片內容；卡片只用來列資訊，不可用來傳圖片或梗圖；一般聊天回空陣列",
+                "有人明確要求私訊、轉告某位群組成員時才填寫，最多 3 則；沒有則回空陣列",
               items: {
                 type: "object",
                 properties: {
-                  title: { type: "string", description: "標題，20 字以內" },
-                  description: {
+                  userId: {
                     type: "string",
-                    description: "簡短說明，60 字以內",
+                    description: "群組成員清單中對方的 userId",
                   },
-                  imageUrl: {
+                  message: {
                     type: "string",
-                    description:
-                      "搜尋結果中實際存在的 https 圖片連結（jpg、png），不確定時填空字串，禁止自行編造",
+                    description: "私訊內容，用你的語氣轉達並說明是誰請你轉告的",
                   },
                 },
-                required: ["title", "description", "imageUrl"],
+                required: ["userId", "message"],
                 additionalProperties: false,
               },
             },
-            ...(chatId && {
-              muteAction: {
-                type: "string",
-                enum: ["none", "mute", "unmute"],
-                description:
-                  "mute：有人要求你安靜；unmute：你被要求安靜中，有人表示你可以說話了；其他為 none",
-              },
-            }),
-            ...(allowMeme && {
-              memeKeywords: {
-                type: "array",
-                description:
-                  "以梗圖回覆時要表達的 1～3 個台詞或關鍵詞，不用梗圖時回空陣列",
-                items: { type: "string" },
-              },
-            }),
-            ...(canDirectMessage && {
-              directMessages: {
-                type: "array",
-                description:
-                  "有人明確要求私訊、轉告某位群組成員時才填寫，最多 3 則；沒有則回空陣列",
-                items: {
-                  type: "object",
-                  properties: {
-                    userId: {
-                      type: "string",
-                      description: "群組成員清單中對方的 userId",
-                    },
-                    message: {
-                      type: "string",
-                      description:
-                        "私訊內容，用你的語氣轉達並說明是誰請你轉告的",
-                    },
+          }),
+          ...(chatId && {
+            schedules: {
+              type: "array",
+              description:
+                "只有在有人明確要求提醒、定時或重複執行某件事時才新增，不可主動建立；明確要求取消時才刪除；此聊天室最多 20 個排程；沒有則回空陣列",
+              items: {
+                type: "object",
+                properties: {
+                  action: { type: "string", enum: ["add", "delete"] },
+                  id: {
+                    type: "string",
+                    description: "delete 時帶入排程ID，add 時填空字串",
                   },
-                  required: ["userId", "message"],
-                  additionalProperties: false,
-                },
-              },
-            }),
-            ...(chatId && {
-              schedules: {
-                type: "array",
-                description:
-                  "只有在有人明確要求提醒、定時或重複執行某件事時才新增，不可主動建立；明確要求取消時才刪除；此聊天室最多 20 個排程；沒有則回空陣列",
-                items: {
-                  type: "object",
-                  properties: {
-                    action: { type: "string", enum: ["add", "delete"] },
-                    id: {
-                      type: "string",
-                      description: "delete 時帶入排程ID，add 時填空字串",
-                    },
-                    task: {
-                      type: "string",
-                      description:
-                        "到期時要執行的任務，必須是獨立完整的指示，包含人名、事件、地點等所有必要資訊，不可使用「他」「那件事」「剛才」等依賴對話上下文的詞，例如「提醒小明去開會」「搜尋今天的重大新聞並整理給大家」；delete 時填空字串",
-                    },
-                    runAt: {
-                      type: "string",
-                      description:
-                        "第一次執行時間，台灣時間 YYYY-MM-DD HH:mm，須晚於現在；上午或下午不明確時（例如「12點」「8點」）選距離現在最近的未來時間，晚上 12 點為隔天 00:00；delete 時填空字串",
-                    },
-                    intervalMinutes: {
-                      type: "integer",
-                      description: `重複間隔（分鐘），0 表示只執行一次，重複時最小 ${MIN_INTERVAL_MINUTES}；例如每 5 分鐘填 5、每小時 60、每天 1440、每週 10080；delete 時填 0`,
-                    },
+                  task: {
+                    type: "string",
+                    description:
+                      "到期時要執行的任務，必須是獨立完整的指示，包含人名、事件、地點等所有必要資訊，不可使用「他」「那件事」「剛才」等依賴對話上下文的詞，例如「提醒小明去開會」「搜尋今天的重大新聞並整理給大家」；delete 時填空字串",
                   },
-                  required: [
-                    "action",
-                    "id",
-                    "task",
-                    "runAt",
-                    "intervalMinutes",
-                  ],
-                  additionalProperties: false,
-                },
-              },
-            }),
-            ...(isAdmin && {
-              settings: {
-                type: "array",
-                description: "管理員明確要求修改的機器人設定，沒有則回空陣列",
-                items: {
-                  type: "object",
-                  properties: {
-                    key: {
-                      type: "string",
-                      enum: Object.keys(settingOptions),
-                    },
-                    value: {
-                      type: "string",
-                      description:
-                        '新的值，數字如 "5"，布林值為 "true" 或 "false"',
-                    },
-                    reason: {
-                      type: "string",
-                      description: "修改原因",
-                    },
+                  runAt: {
+                    type: "string",
+                    description:
+                      "第一次執行時間，台灣時間 YYYY-MM-DD HH:mm，須晚於現在；上午或下午不明確時（例如「12點」「8點」）選距離現在最近的未來時間，晚上 12 點為隔天 00:00；delete 時填空字串",
                   },
-                  required: ["key", "value", "reason"],
-                  additionalProperties: false,
+                  intervalMinutes: {
+                    type: "integer",
+                    description: `重複間隔（分鐘），0 表示只執行一次，重複時最小 ${MIN_INTERVAL_MINUTES}；例如每 5 分鐘填 5、每小時 60、每天 1440、每週 10080；delete 時填 0`,
+                  },
                 },
+                required: ["action", "id", "task", "runAt", "intervalMinutes"],
+                additionalProperties: false,
               },
-            }),
-          },
-          required: [
-            "type",
-            "message",
-            "severity",
-            "memories",
-            "userAnalysis",
-            "mention",
-            "quickReplies",
-            "cards",
-            ...(chatId ? ["muteAction"] : []),
-            ...(allowMeme ? ["memeKeywords"] : []),
-            ...(canDirectMessage ? ["directMessages"] : []),
-            ...(chatId ? ["schedules"] : []),
-            ...(isAdmin ? ["settings"] : []),
-          ],
-          additionalProperties: false,
+            },
+          }),
+          ...(isAdmin && {
+            settings: {
+              type: "array",
+              description: "管理員明確要求修改的機器人設定，沒有則回空陣列",
+              items: {
+                type: "object",
+                properties: {
+                  key: {
+                    type: "string",
+                    enum: Object.keys(settingOptions),
+                  },
+                  value: {
+                    type: "string",
+                    description:
+                      '新的值，數字如 "5"，布林值為 "true" 或 "false"',
+                  },
+                  reason: {
+                    type: "string",
+                    description: "修改原因",
+                  },
+                },
+                required: ["key", "value", "reason"],
+                additionalProperties: false,
+              },
+            },
+          }),
         },
-      })) || "undefined"
+        required: [
+          "type",
+          "message",
+          "severity",
+          "memories",
+          "userAnalysis",
+          "mention",
+          "quickReplies",
+          "cards",
+          ...(chatId ? ["muteAction"] : []),
+          ...(allowMeme ? ["memeKeywords"] : []),
+          ...(canDirectMessage ? ["directMessages"] : []),
+          ...(chatId ? ["schedules"] : []),
+          ...(isAdmin ? ["settings"] : []),
+        ],
+        additionalProperties: false,
+      },
+    })
+    const replyMessage = response?.text || "undefined"
     const replyMessageObject: ReplyMessage = JSON.parse(replyMessage)
 
     // Helper to sanitize markdown links and messy URLs for LINE-friendly plain text
@@ -877,6 +870,14 @@ export async function chat(
         displayName,
         message
       )
+    }
+
+    // 實際有上網搜尋時附上搜尋關鍵字，讓用戶知道答案有查過
+    if (response?.searches.length) {
+      replyMessageObject.systemNotes = [
+        ...(replyMessageObject.systemNotes || []),
+        `🔍 查了：${[...new Set(response.searches)].join("、")}`,
+      ]
     }
 
     // 處理設定修改（僅管理員）
@@ -1009,7 +1010,9 @@ export async function shouldReply(
       },
     })
 
-    const result = JSON.parse(responseText || '{"reply":false,"quiet":false}')
+    const result = JSON.parse(
+      responseText?.text || '{"reply":false,"quiet":false}'
+    )
 
     // 如果 AI 說不回，仍有 3% 的機率主動插話（增加活潑度）
     if (!result.reply && Math.random() < 0.03) {
@@ -1060,7 +1063,7 @@ export async function pickMeme(
         additionalProperties: false,
       },
     })
-    const { index } = JSON.parse(responseText || '{"index":0}')
+    const { index } = JSON.parse(responseText?.text || '{"index":0}')
     return candidates[index] ?? candidates[0]
   } catch (error) {
     console.log("pickMeme error:", error)

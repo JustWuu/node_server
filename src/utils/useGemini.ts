@@ -62,7 +62,7 @@ async function withThinkingLevel<T>(
 }
 
 /**
- * 以 Gemini Interactions API 產生符合 schema 的 JSON 字串
+ * 以 Gemini Interactions API 產生符合 schema 的 JSON 字串，並回傳實際搜尋的關鍵字
  */
 export async function geminiJsonResponse(params: {
   model: string
@@ -71,7 +71,7 @@ export async function geminiJsonResponse(params: {
   schema: { [key: string]: unknown }
   webSearch?: boolean
   safetySettings?: ChannelData["safetySettings"]
-}): Promise<string | undefined> {
+}): Promise<{ text?: string; searches: string[] }> {
   const safetySettings = Object.entries(params.safetySettings || {}).map(
     ([type, threshold]) => ({ type, threshold: threshold! })
   )
@@ -100,11 +100,15 @@ export async function geminiJsonResponse(params: {
       { timeout_ms: TIMEOUT_MS, retries: { strategy: "none" } }
     )
   )
+  // 有開搜尋工具不代表有搜，由模型自行決定；以實際的搜尋步驟為準
+  const searches = (interaction.steps ?? []).flatMap((step) =>
+    step.type === "google_search_call" ? step.arguments.queries ?? [] : []
+  )
   console.log(
-    `gemini ${params.model} ${Date.now() - startedAt}ms${params.webSearch ? " (搜尋)" : ""}`
+    `gemini ${params.model} ${Date.now() - startedAt}ms${searches.length ? ` (搜尋：${searches.join("、")})` : ""}`
   )
 
-  return interaction.output_text?.trim()
+  return { text: interaction.output_text?.trim(), searches }
 }
 
 /**

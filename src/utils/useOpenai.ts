@@ -12,7 +12,7 @@ const getOpenai = () =>
   }))
 
 /**
- * 以 OpenAI Responses API 產生符合 schema 的 JSON 字串
+ * 以 OpenAI Responses API 產生符合 schema 的 JSON 字串，並回傳實際搜尋的關鍵字
  */
 export async function openaiJsonResponse(params: {
   model: string
@@ -21,7 +21,7 @@ export async function openaiJsonResponse(params: {
   name: string
   schema: { [key: string]: unknown }
   webSearch?: boolean
-}): Promise<string | undefined> {
+}): Promise<{ text?: string; searches: string[] }> {
   const response = await getOpenai().responses.create({
     model: params.model,
     instructions: params.instructions,
@@ -37,7 +37,13 @@ export async function openaiJsonResponse(params: {
     },
   })
 
-  return response.output_text?.trim()
+  // 有開搜尋工具不代表有搜，由模型自行決定；以實際的搜尋動作為準
+  const searches = response.output.flatMap((item) =>
+    item.type === "web_search_call" && item.action.type === "search"
+      ? item.action.queries ?? [item.action.query]
+      : []
+  )
+  return { text: response.output_text?.trim(), searches }
 }
 
 /**
