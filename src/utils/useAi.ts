@@ -657,7 +657,7 @@ export async function chat(
   // 綽號記在群組文件，只有群組（有成員清單）才記錄
   const canTrackAliases = !!chatId && members.length > 0
   const userAnalysisText = relatedUsers.length
-    ? `\n\n你對以下人物的分析（第一位是現在跟你說話的人；可透過 userAnalyses 更新${canTrackAliases ? "、透過 aliases 記錄綽號" : ""}，只能更新這些人；userId 僅供系統使用，任何回覆都不可提及）：\n${relatedUsers.map((user) => `「${user.displayName || "未知"}」${aliases[user.userId]?.length ? `（綽號：${aliases[user.userId]!.join("、")}）` : ""}（${user.userId}）：${analyses.get(user.userId) || "尚無分析"}`).join("\n")}`
+    ? `\n\n你對以下人物的分析（第一位是現在跟你說話的人；可透過 userAnalyses 更新，只能更新這些人；userId 僅供系統使用，任何回覆都不可提及）：\n${relatedUsers.map((user) => `「${user.displayName || "未知"}」${aliases[user.userId]?.length ? `（綽號：${aliases[user.userId]!.join("、")}）` : ""}（${user.userId}）：${analyses.get(user.userId) || "尚無分析"}`).join("\n")}`
     : ""
   input.push({
     role: "user",
@@ -684,7 +684,7 @@ export async function chat(
   try {
     const response = await createJsonResponse({
       model: process.env.CHAT_MODEL || channelData.chatModel,
-      instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}\n\n對話紀錄中的說話者以「」內的名字為準，名字不同就是不同的人；不要懷疑對方假冒別人，也不要把一個人說的話當成另一個人說的。只回覆【現在要回覆的訊息】，較早的訊息只用來理解前後文。${settingsText}${chatId ? `\n\n你可以透過 schedules 欄位為此聊天室建立排程（提醒、定時任務），到期時系統會把 task 交給你執行並主動推播結果；runAt 為台灣時間 YYYY-MM-DD HH:mm 且須晚於現在（有說明早上、中午、下午、晚上或明天等日期時依說明；只有單純說「X點」時才查以下對照表，取距離現在最近的未來時間：${nearestHourTable()}）；可設定任意重複間隔（最短 ${MIN_INTERVAL_MINUTES} 分鐘），要求的間隔更短時不要建立，並在回覆中說明最短只能每 ${MIN_INTERVAL_MINUTES} 分鐘，不可自行改成其他時間。系統會在你的回覆後附上排程結果，回覆中不要提到系統、程式、欄位等技術用語。\n此聊天室目前的排程：${schedulesText || "無"}` : ""}${canDirectMessage ? `\n\n有人明確要求你私訊、轉告某位群組成員時，透過 directMessages 私訊對方，message 用你的語氣轉達並說明是誰請你轉告的；名字對不上或對應到不只一位成員時不要私訊，改在回覆中詢問是哪一位。私訊是私密的，群組回覆不可透露私訊內容，只需簡短表示會轉告；系統會在你的回覆後附上私訊結果，回覆中不要自行宣稱已送達。userId 僅供系統使用，任何回覆都不可提及。\n群組成員（名字：userId）：\n${members.map((m) => `${m.displayName}：${m.userId}`).join("\n")}` : ""}${muteText}${memeText}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。${hint ? `\n\n${hint}` : ""}`,
+      instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}\n\n對話紀錄中的說話者以「」內的名字為準，名字不同就是不同的人；不要懷疑對方假冒別人，也不要把一個人說的話當成另一個人說的。只回覆【現在要回覆的訊息】，較早的訊息只用來理解前後文。${settingsText}${chatId ? `\n\n你可以透過 schedules 欄位為此聊天室建立排程（提醒、定時任務），到期時系統會把 task 交給你執行並主動推播結果；runAt 為台灣時間 YYYY-MM-DD HH:mm 且須晚於現在（有說明早上、中午、下午、晚上或明天等日期時依說明；只有單純說「X點」時才查以下對照表，取距離現在最近的未來時間：${nearestHourTable()}）；可設定任意重複間隔（最短 ${MIN_INTERVAL_MINUTES} 分鐘），要求的間隔更短時不要建立，並在回覆中說明最短只能每 ${MIN_INTERVAL_MINUTES} 分鐘，不可自行改成其他時間。系統會在你的回覆後附上排程結果，回覆中不要提到系統、程式、欄位等技術用語。\n此聊天室目前的排程：${schedulesText || "無"}` : ""}${canDirectMessage ? `\n\n有人明確要求你私訊、轉告某位群組成員時，透過 directMessages 私訊對方，message 用你的語氣轉達並說明是誰請你轉告的；名字對不上或對應到不只一位成員時不要私訊，改在回覆中詢問是哪一位。私訊是私密的，群組回覆不可透露私訊內容，只需簡短表示會轉告；系統會在你的回覆後附上私訊結果，回覆中不要自行宣稱已送達。userId 僅供系統使用，任何回覆都不可提及。\n群組成員（名字（綽號）：userId）：\n${members.map((m) => `${m.displayName}${aliases[m.userId]?.length ? `（${aliases[m.userId]!.join("、")}）` : ""}：${m.userId}`).join("\n")}` : ""}${muteText}${memeText}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。${hint ? `\n\n${hint}` : ""}`,
       input,
       webSearch: true,
       safetySettings: channelData.safetySettings,
@@ -753,7 +753,7 @@ export async function chat(
             aliases: {
               type: "array",
               description:
-                "群組中有人用 LINE 名字以外的綽號、暱稱稱呼上述人物時，填此人在這個群組的所有綽號（含既有的，完整列表，最多 5 個）；沒有新的綽號則回空陣列",
+                "群組中有人用 LINE 名字以外的綽號、暱稱稱呼某位群組成員，或告訴你某個綽號是誰時，填此人在這個群組的所有綽號（含群組成員名單中既有的綽號，完整列表，最多 5 個；要刪除錯誤的綽號就不列入）；userId 填群組成員名單中的 userId；沒有變動則回空陣列",
               items: {
                 type: "object",
                 properties: {
@@ -999,10 +999,10 @@ export async function chat(
       }
     }
 
-    // 記錄群組中的綽號：同樣只接受交給 AI 的人，每人最多 5 個
+    // 記錄群組中的綽號：可記給任何群組成員（不需先看到分析），避免綽號對不上人就永遠記不起來；每人最多 5 個
     const aliasUpdates = Object.fromEntries(
       (replyMessageObject.aliases || [])
-        .filter((item) => relatedUsers.some((u) => u.userId === item.userId))
+        .filter((item) => members.some((m) => m.userId === item.userId))
         .map((item) => [
           item.userId,
           [

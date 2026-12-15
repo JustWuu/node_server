@@ -9,9 +9,12 @@ const MAX_RELATED_USERS = 10
  * 將名字拆成比對用的片段：去掉表情符號與標點後，中文每兩字一組、英文取 3 個字母以上的單字
  * 例如「王小明🐶」→ 王小、小明；「Kevin Lin」→ kevin、lin；大家只打部分名字也比對得到
  * 單一字（例如「Z」「華」）容易誤判，不比對
+ * 另外加上去掉符號的完整名字，例如「d豪V豪b」拆開後每段只有一字，打出完整名字仍要比對得到
  */
 export const nameKeys = (name: string): string[] => {
   const keys = new Set<string>()
+  const full = name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")
+  if (full.length >= 2) keys.add(full)
   for (const word of name.toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
     // 中日韓文字與其他文字分開處理，例如「小明Kevin」
     for (const part of word.match(/\p{Script=Han}+|[^\p{Script=Han}]+/gu) ||
