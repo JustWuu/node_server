@@ -14,7 +14,7 @@ import {
 import {
   getCollection,
   getDocument,
-  setDocument,
+  mergeDocument,
   addDocument,
   updateDocument,
   deleteDocument,
@@ -35,6 +35,11 @@ import {
 } from "@/utils/useGemini.js"
 import { Meme } from "@/utils/useMemes.js"
 import { readHistory } from "@/utils/useHistory.js"
+import {
+  getUserAnalyses,
+  pickRelatedUsers,
+  saveUserAnalysis,
+} from "@/utils/useUsers.js"
 import {
   openaiJsonResponse,
   openaiImageText,
@@ -151,7 +156,7 @@ async function getHistory(
   channelData: ChannelData,
   chatId: string,
   until?: number
-): Promise<Array<{ message: string; displayName?: string }>> {
+): Promise<Array<{ message: string; userId?: string; displayName?: string }>> {
   // 一律多讀 HISTORY_EXTRA 筆，讓有無 until 的呼叫共用同一份快取，避免筆數不同而重新載入
   const docs = await readHistory(
     channelData.channelId,
@@ -589,6 +594,8 @@ export async function chat(
     chatId?: string
     historyChatId?: string
     members?: ChatMember[]
+    // 此群組記錄的成員綽號（userId → 綽號），用來找出被談論的人
+    aliases?: Record<string, string[]>
     mutedUntil?: number
     hint?: string
     // 是否允許這次以梗圖回覆（設定開啟且不在冷卻中）
@@ -599,7 +606,15 @@ export async function chat(
 ): Promise<ReplyMessage | undefined> {
   const time = date()
   const memoriesText = await getMemories(channelData.channelId)
-  const { chatId, members = [], mutedUntil, hint, allowMeme, until } = options
+  const {
+    chatId,
+    members = [],
+    aliases = {},
+    mutedUntil,
+    hint,
+    allowMeme,
+    until,
+  } = options
   const memeText = allowMeme
     ? "\n\n你可以改用 MyGO、Ave Mujica 的動畫截圖梗圖回覆（只送圖、不送文字）：你想說的話很適合用某句動畫台詞表達、或用梗圖回應更生動有趣時就可以用；有人要求你傳梗圖、圖片或某句台詞時一定要用；一般問答、查資料或需要完整說明時不要用。要用時在 memeKeywords 填 1～3 個想表達的台詞或關鍵詞（例如「已經結束了」「為什麼」「好耶」；對方指定台詞時填該台詞原文；沒有指定時依對話情境填想表達的情緒或台詞，不要填「梗圖」「圖片」或人名），message 仍需填寫你想表達的意思。"
     : ""
@@ -610,18 +625,6 @@ export async function chat(
   const schedulesText = chatId
     ? await getSchedulesText(channelData.channelId, chatId)
     : ""
-
-  // 載入用戶資料
-  let userAnalysisText = ""
-  if (userId) {
-    const userData = await getDocument(
-      `linebot/${channelData.channelId}/users`,
-      userId
-    )
-    if (userData?.analysis) {
-      userAnalysisText = `\n\n你對當前用戶「${displayName || userId}」的分析：${userData.analysis}`
-    }
-  }
 
   const input: Array<{ role: "user" | "assistant"; content: string }> = []
 
@@ -636,6 +639,26 @@ export async function chat(
   ) {
     history.pop()
   }
+
+  // 載入近期相關成員的分析；排程執行時沒有發話者，不讀取也不更新
+  const relatedUsers = userId
+    ? pickRelatedUsers(
+        { userId, displayName },
+        history,
+        members,
+        message,
+        aliases
+      )
+    : []
+  const analyses = await getUserAnalyses(
+    channelData.channelId,
+    relatedUsers.map((user) => user.userId)
+  )
+  // 綽號記在群組文件，只有群組（有成員清單）才記錄
+  const canTrackAliases = !!chatId && members.length > 0
+  const userAnalysisText = relatedUsers.length
+    ? `\n\n你對以下人物的分析（第一位是現在跟你說話的人；可透過 userAnalyses 更新${canTrackAliases ? "、透過 aliases 記錄綽號" : ""}，只能更新這些人；userId 僅供系統使用，任何回覆都不可提及）：\n${relatedUsers.map((user) => `「${user.displayName || "未知"}」${aliases[user.userId]?.length ? `（綽號：${aliases[user.userId]!.join("、")}）` : ""}（${user.userId}）：${analyses.get(user.userId) || "尚無分析"}`).join("\n")}`
+    : ""
   input.push({
     role: "user",
     content: `【近期對話紀錄（由舊到新，僅供參考，不要回覆其中較早的訊息）】\n${history.map(formatHistory).join("\n") || "（無）"}`,
@@ -712,11 +735,36 @@ export async function chat(
               additionalProperties: false,
             },
           },
-          userAnalysis: {
-            type: "string",
+          userAnalyses: {
+            type: "array",
             description:
-              "根據本次對話更新對當前用戶的分析（個性、偏好、互動模式等），無需更新則填空字串",
+              "根據本次對話更新上述人物的分析（個性、偏好、互動模式、大家對他的描述等），不只發話者，大家談論到的人也可以更新；analysis 為更新後的完整分析（保留仍然正確的舊內容）；只填需要更新的人，沒有則回空陣列",
+            items: {
+              type: "object",
+              properties: {
+                userId: { type: "string" },
+                analysis: { type: "string" },
+              },
+              required: ["userId", "analysis"],
+              additionalProperties: false,
+            },
           },
+          ...(canTrackAliases && {
+            aliases: {
+              type: "array",
+              description:
+                "群組中有人用 LINE 名字以外的綽號、暱稱稱呼上述人物時，填此人在這個群組的所有綽號（含既有的，完整列表，最多 5 個）；沒有新的綽號則回空陣列",
+              items: {
+                type: "object",
+                properties: {
+                  userId: { type: "string" },
+                  names: { type: "array", items: { type: "string" } },
+                },
+                required: ["userId", "names"],
+                additionalProperties: false,
+              },
+            },
+          }),
           mention: {
             type: "boolean",
             description:
@@ -864,7 +912,8 @@ export async function chat(
           "message",
           "severity",
           "memories",
-          "userAnalysis",
+          "userAnalyses",
+          ...(canTrackAliases ? ["aliases"] : []),
           "mention",
           "mood",
           "quickReplies",
@@ -934,23 +983,37 @@ export async function chat(
       )
     }
 
-    // 更新用戶分析
-    if (userId && replyMessageObject.userAnalysis) {
-      const userCol = `linebot/${channelData.channelId}/users`
-      const userData = await getDocument(userCol, userId)
-      if (userData) {
-        await updateDocument(userCol, userId, {
-          displayName: displayName || userData.displayName,
-          analysis: replyMessageObject.userAnalysis,
-        })
-      } else {
-        await setDocument(userCol, userId, {
-          displayName,
-          userId,
-          analysis: replyMessageObject.userAnalysis,
-          createdAt: getTime(),
-        })
+    // 更新用戶分析：只接受交給 AI 的人，避免改到其他人或編造的 userId
+    for (const {
+      userId: targetId,
+      analysis,
+    } of replyMessageObject.userAnalyses || []) {
+      const target = relatedUsers.find((user) => user.userId === targetId)
+      if (target && analysis) {
+        await saveUserAnalysis(
+          channelData.channelId,
+          target.userId,
+          target.displayName,
+          analysis
+        )
       }
+    }
+
+    // 記錄群組中的綽號：同樣只接受交給 AI 的人，每人最多 5 個
+    const aliasUpdates = Object.fromEntries(
+      (replyMessageObject.aliases || [])
+        .filter((item) => relatedUsers.some((u) => u.userId === item.userId))
+        .map((item) => [
+          item.userId,
+          [
+            ...new Set(item.names.map((name) => name.trim()).filter(Boolean)),
+          ].slice(0, 5),
+        ])
+    )
+    if (canTrackAliases && Object.keys(aliasUpdates).length > 0) {
+      await mergeDocument(`linebot/${channelData.channelId}/chats`, chatId!, {
+        aliases: aliasUpdates,
+      })
     }
 
     return replyMessageObject

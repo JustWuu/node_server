@@ -699,6 +699,7 @@ const handleEvent = async (
     {
       chatId,
       members,
+      aliases: chatDoc?.aliases,
       mutedUntil: muted ? mute!.until : undefined,
       hint,
       // 被要求安靜的回應不用梗圖

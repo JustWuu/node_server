@@ -54,7 +54,10 @@ export interface ReplyMessage {
   message: string
   severity?: "success" | "help" | "warn" | "danger"
   memories?: MemoryAction[]
-  userAnalysis?: string
+  // 更新近期相關成員（發話者、近期說話或被提到的人）的分析
+  userAnalyses?: Array<{ userId: string; analysis: string }>
+  // 群組中成員的綽號（完整列表），記錄在 chats/{chatId} 的 aliases
+  aliases?: Array<{ userId: string; names: string[] }>
   settings?: SettingChange[]
   // 僅群組、多人聊天室有效
   mention?: boolean
