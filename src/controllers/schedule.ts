@@ -5,8 +5,8 @@ import {
   queryCollection,
   updateDocument,
   deleteDocument,
-  addDocument,
 } from "@/utils/useFirebase.js"
+import { addHistory } from "@/utils/useHistory.js"
 import { chat, scheduleIntervalMinutes } from "@/utils/useAi.js"
 import { time as getTime } from "@/utils/useTime.js"
 import { buildMessages, getClientConfig } from "./linebot.js"
@@ -32,7 +32,7 @@ async function runSchedule(channelData: ChannelData, schedule: Schedule) {
   )
   if (!result) throw new Error("AI 呼叫失敗")
 
-  await addDocument(`linebot/${channelData.channelId}/history`, {
+  await addHistory(channelData.channelId, {
     message: `[你(${channelData.name})的排程推播] ${result.message}`,
     userId: "ai",
     createdAt: getTime(),

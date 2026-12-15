@@ -20,9 +20,9 @@ import {
   setDocument,
   getDocument,
   updateDocument,
-  addDocument,
   mergeDocument,
 } from "@/utils/useFirebase.js"
+import { addHistory } from "@/utils/useHistory.js"
 import {
   chat,
   dallE,
@@ -588,7 +588,7 @@ const handleEvent = async (
 
   // 記錄用戶訊息到 history
   // 以 LINE 傳送時間排序：圖片、語音需先轉文字，處理完成的時間會晚於之後傳的文字
-  await addDocument(`linebot/${channelData.channelId}/history`, {
+  await addHistory(channelData.channelId, {
     message: text,
     userId: event.source?.userId || "",
     // 記錄說話者，讓 AI 分清楚群組中誰說了什麼
@@ -604,7 +604,7 @@ const handleEvent = async (
   if (memeRequested) {
     const meme = await findRequestedMeme(text, channelData.name)
     if (meme) {
-      await addDocument(`linebot/${channelData.channelId}/history`, {
+      await addHistory(channelData.channelId, {
         message: `[你(${channelData.name})的回覆] （傳了梗圖「${meme.caption}」）`,
         userId: "ai",
         createdAt: getTime(),
@@ -705,7 +705,7 @@ const handleEvent = async (
       : undefined
 
   // 記錄自己的回覆到 history
-  await addDocument(`linebot/${channelData.channelId}/history`, {
+  await addHistory(channelData.channelId, {
     // 卡片標題、梗圖、排程與私訊結果一併記錄，讓 AI 記得做過什麼
     message: `[你(${channelData.name})的回覆] ${meme ? `（傳了梗圖「${meme.caption}」）` : chatCompletion.message}${chatCompletion.cards?.length ? `（卡片：${chatCompletion.cards.map((card) => card.title).join("、")}）` : ""}${notes ? `\n${notes}` : ""}`,
     userId: "ai",

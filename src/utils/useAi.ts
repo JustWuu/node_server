@@ -15,7 +15,6 @@ import {
   getCollection,
   getDocument,
   setDocument,
-  getLinebotMessageCollection,
   addDocument,
   updateDocument,
   deleteDocument,
@@ -34,6 +33,7 @@ import {
   geminiSpeech,
 } from "@/utils/useGemini.js"
 import { Meme } from "@/utils/useMemes.js"
+import { readHistory } from "@/utils/useHistory.js"
 import {
   openaiJsonResponse,
   openaiImageText,
@@ -150,9 +150,10 @@ async function getHistory(
   channelData: ChannelData,
   until?: number
 ): Promise<Array<{ message: string; displayName?: string }>> {
-  const docs = await getLinebotMessageCollection(
-    `linebot/${channelData.channelId}/history`,
-    channelData.memory + (until ? HISTORY_EXTRA : 0)
+  // 一律多讀 HISTORY_EXTRA 筆，讓有無 until 的呼叫共用同一份快取，避免筆數不同而重新載入
+  const docs = await readHistory(
+    channelData.channelId,
+    channelData.memory + HISTORY_EXTRA
   )
   // 讀出來是由新到舊，取需要的筆數後反轉成由舊到新，否則 AI 會搞錯對話先後與說話者
   return docs
