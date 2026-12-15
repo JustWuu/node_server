@@ -133,6 +133,29 @@ async function createJsonResponse(params: {
 const formatHistory = (doc: { message: string; displayName?: string }) =>
   doc.displayName ? `「${doc.displayName}」：${doc.message}` : doc.message
 
+// 同一聊天室同時處理多則訊息時，較晚的訊息可能已寫入；多讀幾筆，排除後仍有 memory 筆
+const HISTORY_EXTRA = 10
+
+/**
+ * 讀取對話紀錄（由舊到新）
+ * 提供 until 時只保留此時間之前的紀錄：避免回覆某則訊息時看到之後才發生的對話，
+ * 例如回覆凱文時看到彥棋後來說的話而回錯內容；也一併排除該則訊息本身
+ */
+async function getHistory(
+  channelData: ChannelData,
+  until?: number
+): Promise<Array<{ message: string; displayName?: string }>> {
+  const docs = await getLinebotMessageCollection(
+    `linebot/${channelData.channelId}/history`,
+    channelData.memory + (until ? HISTORY_EXTRA : 0)
+  )
+  // 讀出來是由新到舊，取需要的筆數後反轉成由舊到新，否則 AI 會搞錯對話先後與說話者
+  return docs
+    .filter((doc) => !until || doc.createdAt < until)
+    .slice(0, channelData.memory)
+    .reverse()
+}
+
 // 圖片描述、語音轉寫都用便宜的判斷模型
 const mediaModel = () => process.env.REPLY_CHECK_MODEL || "gpt-4.1-nano"
 
@@ -487,11 +510,13 @@ export async function chat(
     hint?: string
     // 是否允許這次以梗圖回覆（設定開啟且不在冷卻中）
     allowMeme?: boolean
+    // 本則訊息的 LINE 傳送時間，對話紀錄只取此時間之前
+    until?: number
   } = {}
 ): Promise<ReplyMessage | undefined> {
   const time = date()
   const memoriesText = await getMemories(channelData.channelId)
-  const { chatId, members = [], mutedUntil, hint, allowMeme } = options
+  const { chatId, members = [], mutedUntil, hint, allowMeme, until } = options
   const memeText = allowMeme
     ? "\n\n你可以改用 MyGO、Ave Mujica 的動畫截圖梗圖回覆（只送圖、不送文字）：你想說的話很適合用某句動畫台詞表達、或用梗圖回應更生動有趣時就可以用；有人要求你傳梗圖、圖片或某句台詞時一定要用；一般問答、查資料或需要完整說明時不要用。要用時在 memeKeywords 填 1～3 個想表達的台詞或關鍵詞（例如「已經結束了」「為什麼」「好耶」；對方指定台詞時填該台詞原文；沒有指定時依對話情境填想表達的情緒或台詞，不要填「梗圖」「圖片」或人名），message 仍需填寫你想表達的意思。"
     : ""
@@ -517,14 +542,12 @@ export async function chat(
 
   const input: Array<{ role: "user" | "assistant"; content: string }> = []
 
-  const channelHistory = await getLinebotMessageCollection(
-    `linebot/${channelData.channelId}/history`,
-    channelData.memory
-  )
-  // 讀出來是由新到舊，反轉成由舊到新，否則 AI 會搞錯對話先後與說話者
-  const history = [...channelHistory].reverse()
-  // 本則訊息在呼叫前已寫入 history，排除避免重複出現
-  if (message.endsWith(history[history.length - 1]?.message ?? "\0")) {
+  const history = await getHistory(channelData, until)
+  // 沒有 until（例如排程執行）時，本則訊息若已寫入 history 則排除避免重複出現
+  if (
+    !until &&
+    message.endsWith(history[history.length - 1]?.message ?? "\0")
+  ) {
     history.pop()
   }
   input.push({
@@ -879,16 +902,12 @@ async function processMemories(
  */
 export async function shouldReply(
   channelData: ChannelData,
-  currentMessage: string = ""
+  currentMessage: string = "",
+  // 本則訊息的 LINE 傳送時間，對話紀錄只取此時間之前
+  until?: number
 ): Promise<{ reply: boolean; quiet: boolean }> {
   try {
-    const channelHistory = await getLinebotMessageCollection(
-      `linebot/${channelData.channelId}/history`,
-      channelData.memory
-    )
-    // 讀出來是由新到舊，反轉成由舊到新，最後一則才是目前的訊息
-    const historyContent = [...channelHistory]
-      .reverse()
+    const historyContent = (await getHistory(channelData, until))
       .map(formatHistory)
       .join("\n")
     const fullContext = currentMessage

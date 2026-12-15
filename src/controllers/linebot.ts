@@ -540,7 +540,8 @@ const handleEvent = async (
       // 安靜期間不主動插話；被要求安靜時簡短回一句表示收到
       const result = await shouldReply(
         channelData,
-        displayName ? `「${displayName}」：${text}` : text
+        displayName ? `「${displayName}」：${text}` : text,
+        event.timestamp
       )
       quietRequested = isGroup && result.quiet
       aiReplied = result.reply || quietRequested
@@ -609,6 +610,8 @@ const handleEvent = async (
       hint,
       // 被要求安靜的回應不用梗圖
       allowMeme: !!channelData.memeImages && !quietRequested,
+      // 只看本則訊息之前的對話，避免同時處理的較晚訊息混進來
+      until: event.timestamp,
     }
   )
   // AI 呼叫失敗（重試後仍過載、逾時等）時不回覆
