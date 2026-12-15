@@ -14,10 +14,12 @@ export interface HistoryDoc {
 }
 
 // 對話紀錄快取在記憶體，避免每則訊息都讀取整段對話紀錄（Firestore 讀取數）
-// 每個機器人一份，由新到舊，最多 size 筆；Cloud Run 冷啟動後清空，第一次讀取時重新載入
+// 每個聊天室一份，由新到舊，最多 size 筆；Cloud Run 冷啟動後清空，第一次讀取時重新載入
 const caches = new Map<string, { docs: HistoryDoc[]; size: number }>()
 
-const historyCol = (channelId: string) => `linebot/${channelId}/history`
+// 依聊天室（群組、多人聊天室、私訊的用戶）分開存放，避免 AI 把別的群組的對話帶進來
+const historyCol = (channelId: string, chatId: string) =>
+  `linebot/${channelId}/chats/${chatId}/history`
 
 /**
  * 讀取最新的 size 筆對話紀錄（由新到舊）
@@ -26,10 +28,11 @@ const historyCol = (channelId: string) => `linebot/${channelId}/history`
  */
 export async function readHistory(
   channelId: string,
+  chatId: string,
   size: number
 ): Promise<HistoryDoc[]> {
-  const col = historyCol(channelId)
-  const cache = caches.get(channelId)
+  const col = historyCol(channelId, chatId)
+  const cache = caches.get(col)
   // 快取筆數不足（例如 memory 設定調大）時直接重新載入
   if (cache && cache.size >= size) {
     const [latest] = await getLinebotMessageCollection(col, 1)
@@ -38,7 +41,7 @@ export async function readHistory(
     }
   }
   const docs: HistoryDoc[] = await getLinebotMessageCollection(col, size)
-  caches.set(channelId, { docs, size })
+  caches.set(col, { docs, size })
   return docs.slice()
 }
 
@@ -47,13 +50,15 @@ export async function readHistory(
  */
 export async function addHistory(
   channelId: string,
+  chatId: string,
   data: Omit<HistoryDoc, "id">
 ): Promise<void> {
   const id = generateRandomString(6)
   const doc = { ...data, id }
-  await mergeDocument(historyCol(channelId), id, doc)
+  const col = historyCol(channelId, chatId)
+  await mergeDocument(col, id, doc)
 
-  const cache = caches.get(channelId)
+  const cache = caches.get(col)
   if (!cache) return
   // 依 createdAt 插入：圖片、語音需先轉文字，寫入時間會晚於之後傳的文字訊息
   const index = cache.docs.findIndex((d) => d.createdAt < doc.createdAt)

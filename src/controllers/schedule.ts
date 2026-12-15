@@ -28,11 +28,14 @@ async function runSchedule(channelData: ChannelData, schedule: Schedule) {
   // 不帶 userId：排程執行時不套用管理員權限、不更新用戶分析；不帶 chatId：避免排程再建立排程
   const result = await chat(
     channelData,
-    `【排程任務】這是${schedule.displayName || "群組成員"}先前請你安排的排程，現在時間到了，請執行：${schedule.task}`
+    `【排程任務】這是${schedule.displayName || "群組成員"}先前請你安排的排程，現在時間到了，請執行：${schedule.task}`,
+    "",
+    "",
+    { historyChatId: schedule.chatId }
   )
   if (!result) throw new Error("AI 呼叫失敗")
 
-  await addHistory(channelData.channelId, {
+  await addHistory(channelData.channelId, schedule.chatId, {
     message: `[你(${channelData.name})的排程推播] ${result.message}`,
     userId: "ai",
     createdAt: getTime(),

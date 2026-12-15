@@ -5,11 +5,11 @@
 
 ```
 linebot/{channelId}          機器人設定
-├── history/{id}             群組文字訊息與 AI 回覆（AI 的上下文來源）
 ├── memories/{id}            AI 長期記憶
 ├── users/{userId}           AI 對用戶的分析
 ├── schedules/{id}           AI 建立的排程（提醒、定時任務）
 ├── chats/{chatId}           群組、多人聊天室的成員清單（私訊用）
+│   └── history/{id}         該聊天室的訊息與 AI 回覆（AI 的上下文來源）
 ├── images/{id}              DALL-E 產圖紀錄（只寫不讀）
 └── systemLogs/{id}          設定修改紀錄（只寫不讀）
 migrations/{migrationId}     已執行的一次性遷移
@@ -35,7 +35,9 @@ migrations/{migrationId}     已執行的一次性遷移
 
 第一次收到訊息時由 `eventHandler` 以預設值建立。管理員可透過 AI 修改（見 `settingOptions`），每次修改寫一筆 systemLogs。
 
-## history/{id}
+## chats/{chatId}/history/{id}
+
+依聊天室分開存放：chatId 為群組（C 開頭）、多人聊天室（R 開頭）或私訊用戶（U 開頭）ID，AI 回覆時只看得到同一個聊天室的對話。伺服器記憶體快取最新 `memory + 10` 筆，每次只讀最新 1 筆比對是否一致。
 
 | 欄位 | 說明 |
 | --- | --- |
@@ -116,6 +118,8 @@ migrations/{migrationId}     已執行的一次性遷移
 | 002-voice-azure-to-gemini | 語音改用 Gemini TTS，`voice` 為 Azure 名稱（結尾 Neural）的改為 `Zephyr`（舊值備份至 systemLogs） |
 
 ## 已移除
+
+- `linebot/{channelId}/history` 子集合：所有聊天室共用一份，AI 會看到其他群組的對話，已改為 `chats/{chatId}/history`；舊資料保留未刪除、不再讀寫
 
 - `messages` 子集合：原本存 AI 原始 JSON 輸出並作為上下文，與 history 重複，已停用並由遷移 001 刪除
 - `randomReply`、`randomReplyMax`、`randomReplyMin`：舊的隨機回覆功能

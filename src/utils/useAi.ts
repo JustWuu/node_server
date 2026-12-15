@@ -148,11 +148,13 @@ const HISTORY_EXTRA = 10
  */
 async function getHistory(
   channelData: ChannelData,
+  chatId: string,
   until?: number
 ): Promise<Array<{ message: string; displayName?: string }>> {
   // 一律多讀 HISTORY_EXTRA 筆，讓有無 until 的呼叫共用同一份快取，避免筆數不同而重新載入
   const docs = await readHistory(
     channelData.channelId,
+    chatId,
     channelData.memory + HISTORY_EXTRA
   )
   // 讀出來是由新到舊，取需要的筆數後反轉成由舊到新，否則 AI 會搞錯對話先後與說話者
@@ -565,8 +567,10 @@ export async function chat(
   // chatId：目前聊天室，提供時 AI 可查看與建立此聊天室的排程；執行排程時不提供，避免排程再建立排程
   // members：群組成員，提供時 AI 可透過 directMessages 私訊其中的成員
   // mutedUntil：此聊天室被要求安靜到何時；hint：本次回覆的額外指示（例如安靜結束後小心詢問）
+  // historyChatId：讀取哪個聊天室的對話紀錄，未提供時用 chatId（執行排程時不帶 chatId 但仍需該聊天室的對話紀錄）
   options: {
     chatId?: string
+    historyChatId?: string
     members?: ChatMember[]
     mutedUntil?: number
     hint?: string
@@ -604,7 +608,10 @@ export async function chat(
 
   const input: Array<{ role: "user" | "assistant"; content: string }> = []
 
-  const history = await getHistory(channelData, until)
+  const historyChatId = options.historyChatId ?? chatId
+  const history = historyChatId
+    ? await getHistory(channelData, historyChatId, until)
+    : []
   // 沒有 until（例如排程執行）時，本則訊息若已寫入 history 則排除避免重複出現
   if (
     !until &&
@@ -966,12 +973,13 @@ async function processMemories(
  */
 export async function shouldReply(
   channelData: ChannelData,
+  chatId: string,
   currentMessage: string = "",
   // 本則訊息的 LINE 傳送時間，對話紀錄只取此時間之前
   until?: number
 ): Promise<{ reply: boolean; quiet: boolean }> {
   try {
-    const historyContent = (await getHistory(channelData, until))
+    const historyContent = (await getHistory(channelData, chatId, until))
       .map(formatHistory)
       .join("\n")
     const fullContext = currentMessage
