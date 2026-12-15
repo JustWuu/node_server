@@ -186,8 +186,17 @@ const findRequestedMeme = async (text: string, botName: string) => {
   )
 }
 
-// 被要求安靜的分鐘數，依 24 小時內第幾次被要求遞增
-const MUTE_MINUTES = [10, 30, 60, 120]
+// 明確要求安靜的關鍵字（排除「不要閉嘴」「不用安靜」等否定說法）
+const QUIET_REQUEST =
+  /閉嘴|安靜|不要(再)?(講|說)話|別(再)?(講|說)話|好吵|吵死|靜音|shut\s*up/i
+const QUIET_NEGATION = /(不要|不用|別|不必)(閉嘴|安靜|靜音)/
+
+// 被要求安靜的分鐘數，依 24 小時內第幾次被要求遞增（次數兩種來源共用）
+// 關鍵字由程式判斷，容易被隨口一句觸發，因此時間較短；AI 判斷的較長
+const MUTE_MINUTES = {
+  keyword: [5, 10, 20, 40],
+  ai: [10, 30, 60, 120],
+}
 const MUTE_RESET_MS = 24 * 60 * 60 * 1000
 
 /**
@@ -196,12 +205,14 @@ const MUTE_RESET_MS = 24 * 60 * 60 * 1000
 const applyMute = async (
   channelId: string,
   chatId: string,
+  source: keyof typeof MUTE_MINUTES,
   prev?: MuteState
 ) => {
   const now = Date.now()
   const level =
     prev && now - prev.lastMutedAt < MUTE_RESET_MS ? prev.level + 1 : 1
-  const minutes = MUTE_MINUTES[Math.min(level, MUTE_MINUTES.length) - 1]!
+  const table = MUTE_MINUTES[source]
+  const minutes = table[Math.min(level, table.length) - 1]!
   const mute: MuteState = {
     until: now + minutes * 60 * 1000,
     level,
@@ -532,10 +543,14 @@ const handleEvent = async (
     !!channelData.memeImages &&
     channelData.mod !== "[Debug]" &&
     MEME_REQUEST.test(text)
+  // 明確要求安靜由程式判斷：AI 常因人格設定頂嘴而不回傳 mute
+  const quietKeyword =
+    isGroup && QUIET_REQUEST.test(text) && !QUIET_NEGATION.test(text)
 
   if (channelData.mod !== "[Debug]") {
-    if (callName || memeRequested) {
+    if (callName || memeRequested || quietKeyword) {
       aiReplied = true
+      quietRequested = quietKeyword
     } else if (!muted) {
       // 安靜期間不主動插話；被要求安靜時簡短回一句表示收到
       const result = await shouldReply(
@@ -621,7 +636,12 @@ const handleEvent = async (
   if (isGroup && chatId) {
     try {
       if (quietRequested || chatCompletion.muteAction === "mute") {
-        await applyMute(channelId, chatId, mute)
+        await applyMute(
+          channelId,
+          chatId,
+          quietKeyword ? "keyword" : "ai",
+          mute
+        )
       } else if (muted && chatCompletion.muteAction === "unmute") {
         await updateMute(channelId, chatId, { until: 0, timid: false })
       } else if (mute?.timid && !muted) {
