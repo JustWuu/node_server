@@ -898,19 +898,17 @@ export async function shouldReply(
     const responseText = await createJsonResponse({
       model: process.env.REPLY_CHECK_MODEL || "gpt-4.1-nano",
       safetySettings: channelData.safetySettings,
-      instructions: `你是群組對話的活躍成員。
-        判斷標準調整如下：
+      instructions: `你是群組對話的成員，判斷最後一則訊息是否需要你回覆。群組成員常互相聊天，沒有在跟你說話時不要插話。
         1. 需要回覆 (true)：
-          - 有人直接提問或尋求建議。
-          - 有人對你之前的發言做出「強烈情感反應」（如：Don't!, No way!, 真的假的）。
-          - 對話出現冷場，但之前的內容很有趣可以延續。
-          - 用戶語氣帶有戲劇性、幽默感，需要你接梗。
-          - 根據前後文用戶明顯是在與你接續對話時。
+          - 有人向大家提問或尋求建議，且沒有其他人在回答。
+          - 最後一則訊息是在回應你（你的上一句發言），例如反駁、追問或對你的話有強烈反應。
+          - 根據前後文，用戶明顯是在跟你接續對話。
         2. 不需要回覆 (false)：
-          - 僅有貼圖（若無法解析）。
+          - 成員之間正在互相聊天、討論或接話，沒有在跟你說話（即使內容有趣或好笑也不要插話）。
+          - 明確在對其他人說話。
+          - 單純的閒聊、附和、貼圖、表情、笑聲（例如「哈哈」「XD」「好」）。
           - 完全無意義的亂碼。
-          - 明顯不是在跟你說話的訊息（如：完全不相關的話題，或是明確在對其他人說話）。
-        注意：即使訊息很短（如 "Don't"），只要它帶有強烈情緒或是在接你的話，就應該回覆。
+        不確定時回答 false。
         另外判斷最後一則訊息是否在要求你安靜（例如閉嘴、好吵、不要插話、先別說話），是則 quiet 為 true。`,
       input: [
         {
@@ -938,8 +936,8 @@ export async function shouldReply(
 
     const result = JSON.parse(responseText || '{"reply":false,"quiet":false}')
 
-    // 如果 AI 說不回，但我希望他有 10% 的機率主動插話（增加活潑度）
-    if (!result.reply && Math.random() < 0.1) {
+    // 如果 AI 說不回，仍有 3% 的機率主動插話（增加活潑度）
+    if (!result.reply && Math.random() < 0.03) {
       return { reply: true, quiet: !!result.quiet }
     }
 

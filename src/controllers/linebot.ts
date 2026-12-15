@@ -158,10 +158,7 @@ const getMembers = (chatDoc?: {
     displayName: String(displayName),
   }))
 
-// 梗圖冷卻：同一聊天室 30 分鐘內最多用一次，避免太常使用（僅存於記憶體）
-const MEME_COOLDOWN_MS = 30 * 60 * 1000
-
-// 明確要梗圖：訊息含關鍵字時由程式直接搜尋台詞回覆，不經 AI 判斷（AI 容易被前面的話題帶偏），也不受冷卻限制
+// 明確要梗圖：訊息含關鍵字時由程式直接搜尋台詞回覆，不經 AI 判斷（AI 容易被前面的話題帶偏）
 const MEME_REQUEST = /梗圖|mygo|mujica/i
 // 去掉名字、關鍵字與請求用語，剩下的當作要找的台詞，例如「mygo的是又怎樣」→「是又怎樣」
 const memeQuery = (text: string, botName: string) =>
@@ -188,7 +185,6 @@ const findRequestedMeme = async (text: string, botName: string) => {
     (await pickMeme(text, query ? [query] : [], candidates)) ?? candidates[0]
   )
 }
-const lastMemeAt = new Map<string, number>()
 
 // 被要求安靜的分鐘數，依 24 小時內第幾次被要求遞增
 const MUTE_MINUTES = [10, 30, 60, 120]
@@ -612,11 +608,7 @@ const handleEvent = async (
       mutedUntil: muted ? mute!.until : undefined,
       hint,
       // 被要求安靜的回應不用梗圖
-      allowMeme:
-        !!channelData.memeImages &&
-        !quietRequested &&
-        !!chatId &&
-        Date.now() - (lastMemeAt.get(chatId) ?? 0) > MEME_COOLDOWN_MS,
+      allowMeme: !!channelData.memeImages && !quietRequested,
     }
   )
   // AI 呼叫失敗（重試後仍過載、逾時等）時不回覆
@@ -661,7 +653,6 @@ const handleEvent = async (
     memeKeywords.length > 0
       ? await pickMeme(text, memeKeywords, memeCandidates)
       : undefined
-  if (meme && chatId) lastMemeAt.set(chatId, Date.now())
 
   // 記錄自己的回覆到 history
   await addDocument(`linebot/${channelData.channelId}/history`, {
