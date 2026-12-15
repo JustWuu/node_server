@@ -23,7 +23,7 @@ migrations/{migrationId}     已執行的一次性遷移
 | name | string | 機器人名稱，訊息中出現時一定回覆 |
 | memory | number | 讀取 history 的筆數 |
 | mod | `[Product]` \| `[Debug]` | 狀態，`[Debug]` 不呼叫 AI，只能用 `Debug End` 指令切回 |
-| voice | string | Azure 語音名稱 |
+| voice | string | 語音回覆的聲音名稱（Gemini 例如 Zephyr；OpenAI 例如 coral），非該 provider 的聲音時改用預設 |
 | systemContent | string | AI 人格設定 |
 | image | boolean | 是否允許產圖 |
 | memeImages | boolean | 是否允許以 MyGO、Ave Mujica 截圖梗圖回覆（未設定視為關閉；只送圖） |
@@ -113,6 +113,7 @@ migrations/{migrationId}     已執行的一次性遷移
 | 編號 | 內容 |
 | --- | --- |
 | 001-remove-random-reply-and-messages | 移除 `randomReply`、`randomReplyMax`、`randomReplyMin`（舊值備份至 systemLogs），刪除 `messages` 子集合 |
+| 002-voice-azure-to-gemini | 語音改用 Gemini TTS，`voice` 為 Azure 名稱（結尾 Neural）的改為 `Zephyr`（舊值備份至 systemLogs） |
 
 ## 已移除
 

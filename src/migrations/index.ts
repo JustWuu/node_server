@@ -54,6 +54,30 @@ const migrations: Array<{ id: string; run: () => Promise<void> }> = [
       }
     },
   },
+  {
+    // 語音改用 Gemini TTS，舊的 Azure 聲音名稱（例如 zh-CN-XiaoxiaoNeural）改為 Zephyr
+    id: "002-voice-azure-to-gemini",
+    run: async () => {
+      const channels = await getCollection("linebot")
+      for (const channel of channels) {
+        if (!String(channel.voice || "").endsWith("Neural")) continue
+        await addDocument(`linebot/${channel.channelId}/systemLogs`, {
+          key: "migration:002",
+          before: { voice: channel.voice },
+          after: { voice: "Zephyr" },
+          reason: "語音改用 Gemini TTS",
+          userId: "system",
+          displayName: "",
+          message: "",
+          createdAt: getTime(),
+        })
+        await updateDocument("linebot", channel.channelId, { voice: "Zephyr" })
+        console.log(
+          `migration 002: linebot/${channel.channelId} voice ${channel.voice} → Zephyr`
+        )
+      }
+    },
+  },
 ]
 
 /**

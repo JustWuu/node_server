@@ -8,6 +8,14 @@ const getAi = () =>
     apiKey: process.env.GEMINI_API_KEY,
   }))
 
+// 語音模型（*-tts）目前只在 v1beta 提供，v1 會回 404
+let aiBeta: GoogleGenAI | undefined
+const getAiBeta = () =>
+  (aiBeta ??= new GoogleGenAI({
+    apiKey: process.env.GEMINI_API_KEY,
+    apiVersion: "v1beta",
+  }))
+
 // 單次呼叫上限，避免 Gemini 卡住時 webhook 請求一直掛著
 const TIMEOUT_MS = 25_000
 
@@ -136,4 +144,44 @@ export async function geminiMediaText(params: {
   )
 
   return interaction.output_text?.trim()
+}
+
+/**
+ * 以 Gemini 語音模型產生 mp3（LINE 語音訊息可直接使用）
+ * style 為語氣指示（例如「活潑可愛、撒嬌」），以 speech_metadata 帶入，不會被念出來
+ */
+export async function geminiSpeech(params: {
+  model: string
+  text: string
+  voice: string
+  style: string
+}): Promise<Buffer> {
+  const startedAt = Date.now()
+  const interaction = await getAiBeta().interactions.create(
+    {
+      model: params.model,
+      input: [
+        {
+          type: "text",
+          text: params.text,
+          annotations: [{ type: "speech_metadata", style: params.style }],
+        },
+      ],
+      response_format: { type: "audio", mime_type: "audio/mp3" },
+      generation_config: {
+        speech_config: [{ voice: params.voice, language: "cmn-TW" }],
+      },
+      store: false,
+    },
+    { timeout_ms: TIMEOUT_MS, retries: { strategy: "none" } }
+  )
+  console.log(`gemini ${params.model} ${Date.now() - startedAt}ms (語音)`)
+
+  const audio = (interaction.steps ?? [])
+    .flatMap((step) => ("content" in step ? step.content ?? [] : []))
+    .find((content) => content.type === "audio")
+  if (!audio || !("data" in audio) || !audio.data) {
+    throw new Error(`${params.model} 沒有回傳語音`)
+  }
+  return Buffer.from(audio.data, "base64")
 }

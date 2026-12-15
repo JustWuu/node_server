@@ -103,3 +103,22 @@ export async function openaiImage(params: {
   })
   return response.data?.[0]?.url
 }
+
+/**
+ * 以 OpenAI 語音模型產生 mp3；style 為語氣指示
+ */
+export async function openaiSpeech(params: {
+  model: string
+  text: string
+  voice: string
+  style: string
+}): Promise<Buffer> {
+  const response = await getOpenai().audio.speech.create({
+    model: params.model,
+    input: params.text,
+    voice: params.voice,
+    instructions: params.style,
+    response_format: "mp3",
+  })
+  return Buffer.from(await response.arrayBuffer())
+}

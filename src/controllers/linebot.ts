@@ -15,6 +15,7 @@ import {
 } from "@/types.js"
 import { buildCardsMessage } from "@/utils/useFlex.js"
 import { searchMemes, sampleMemes } from "@/utils/useMemes.js"
+import { speechUrl } from "@/utils/useSpeechUrl.js"
 import {
   setDocument,
   getDocument,
@@ -343,13 +344,20 @@ export const buildMessages = async (
         })
       }
       break
-    case "audio":
-      messages.push({
-        type: "audio",
-        originalContentUrl: `${process.env.SPEECH_URL}/${encodeURI(channelData.voice)}/${encodeURI(message)}`,
-        duration: estimateSpeechDuration(message),
-      })
+    case "audio": {
+      const audioUrl = speechUrl(channelData.voice, message)
+      // 未設定 SPEECH_SECRET 或 SPEECH_URL 時無法產生可播放的語音，改送文字
+      messages.push(
+        audioUrl
+          ? {
+              type: "audio",
+              originalContentUrl: audioUrl,
+              duration: estimateSpeechDuration(message),
+            }
+          : { type: "text", text: message, quoteToken: options.quoteToken }
+      )
       break
+    }
     case "image":
       const url = await dallE(channelData, message)
       messages.push({
@@ -426,7 +434,7 @@ const handleEvent = async (
       memory: 3,
       channelId: channelId,
       mod: "[Product]",
-      voice: "zh-CN-XiaoxiaoNeural",
+      voice: "Zephyr",
       systemContent:
         "你是剛初始化的機器人，名為Vivy的機器人，你尚未設定任何任務目標",
       image: true,

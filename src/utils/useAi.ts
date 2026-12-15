@@ -28,13 +28,18 @@ import {
   formatLocalTime,
   nearestHourTable,
 } from "@/utils/useTime.js"
-import { geminiJsonResponse, geminiMediaText } from "@/utils/useGemini.js"
+import {
+  geminiJsonResponse,
+  geminiMediaText,
+  geminiSpeech,
+} from "@/utils/useGemini.js"
 import { Meme } from "@/utils/useMemes.js"
 import {
   openaiJsonResponse,
   openaiImageText,
   openaiTranscribe,
   openaiImage,
+  openaiSpeech,
 } from "@/utils/useOpenai.js"
 
 const aiProvider = process.env.AI_PROVIDER || "openai"
@@ -189,6 +194,55 @@ export async function describeImage(
 /**
  * 將語音轉成逐字稿
  */
+// 語音回覆的語氣：豆花是台灣的年輕女孩
+const SPEECH_STYLE = "台灣口音的年輕女孩，活潑可愛、撒嬌的語氣"
+const OPENAI_VOICES = [
+  "alloy",
+  "ash",
+  "ballad",
+  "coral",
+  "echo",
+  "sage",
+  "shimmer",
+  "verse",
+  "marin",
+  "cedar",
+]
+
+/**
+ * 文字轉語音（mp3），供 LINE 語音訊息使用
+ * voice 為機器人設定的聲音；不是該 provider 的聲音時改用預設（Gemini：Zephyr，OpenAI：coral）
+ * FALLBACK_MODELS 為對話模型不能用來產生語音，暫時性錯誤時以同一模型重試一次
+ */
+export async function textToSpeech(
+  text: string,
+  voice: string
+): Promise<Buffer> {
+  const call = () =>
+    aiProvider === "gemini"
+      ? geminiSpeech({
+          model: process.env.TTS_MODEL || "gemini-3.8-flash-lite-tts",
+          text,
+          // Gemini 聲音名稱為單一英文字（例如 Zephyr），舊的 Azure 名稱（zh-TW-xxxNeural）不適用
+          voice: /^[A-Za-z]+$/.test(voice) ? voice : "Zephyr",
+          style: SPEECH_STYLE,
+        })
+      : openaiSpeech({
+          model: process.env.TTS_MODEL || "gpt-4o-mini-tts",
+          text,
+          voice: OPENAI_VOICES.includes(voice) ? voice : "coral",
+          style: SPEECH_STYLE,
+        })
+  try {
+    return await call()
+  } catch (error) {
+    if (!isRetryableError(error)) throw error
+    console.log("語音產生失敗，1 秒後重試：", (error as Error).message)
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    return call()
+  }
+}
+
 export async function transcribeAudio(
   data: Buffer,
   mimeType: string
@@ -248,7 +302,8 @@ const settingDescriptions: Record<string, string> = {
   name: "機器人名字，訊息中出現時一定回覆",
   memory: "參考最近幾筆對話紀錄",
   mod: "[Debug] 暫停回覆，[Product] 正常運作",
-  voice: "語音回覆使用的 Azure 聲音名稱",
+  voice:
+    "語音回覆的聲音名稱（Gemini 例如 Zephyr、Kore、Leda；OpenAI 例如 coral、nova）",
   systemContent: "人格設定",
   image: "是否允許以 DALL-E 產生全新的圖片（僅 OpenAI 模式有效）",
   memeImages: "是否允許以 MyGO、Ave Mujica 動畫截圖梗圖回覆（梗圖功能）",
