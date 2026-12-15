@@ -11,14 +11,46 @@ const getAi = () =>
 // 單次呼叫上限，避免 Gemini 卡住時 webhook 請求一直掛著
 const TIMEOUT_MS = 25_000
 
+type ThinkingLevel = "minimal" | "low" | undefined
+
 /**
  * 降低思考等級：思考會拉長回應時間，且思考 token 依輸出單價計費
- * Gemini 2.5 不接受 thinking_level，gemini-3.8 不接受 minimal（只能設 low）
+ * Gemini 2.5 不接受 thinking_level，gemini-3.8、gemini-4 不接受 minimal（只能設 low）
  */
-function thinkingLevel(model: string): "minimal" | "low" | undefined {
+function thinkingLevel(model: string): ThinkingLevel {
   if (model.startsWith("gemini-2.5")) return undefined
-  if (model.startsWith("gemini-3.8")) return "low"
+  if (model.startsWith("gemini-3.8") || model.startsWith("gemini-4")) {
+    return "low"
+  }
   return "minimal"
+}
+
+/**
+ * 以模型對應的思考等級呼叫；模型不支援該等級（400）時改用 low 重試一次，
+ * 避免換成新模型時因不支援 minimal 而完全無法回覆
+ */
+async function withThinkingLevel<T>(
+  model: string,
+  call: (level: ThinkingLevel) => Promise<T>
+): Promise<T> {
+  const level = thinkingLevel(model)
+  try {
+    return await call(level)
+  } catch (error) {
+    const { status, message } = (error || {}) as {
+      status?: number
+      message?: string
+    }
+    if (
+      status === 400 &&
+      /thinking level/i.test(message ?? "") &&
+      level !== "low"
+    ) {
+      console.log(`${model} 不支援思考等級 ${level}，改用 low 重試`)
+      return call("low")
+    }
+    throw error
+  }
 }
 
 /**
@@ -36,28 +68,29 @@ export async function geminiJsonResponse(params: {
     ([type, threshold]) => ({ type, threshold: threshold! })
   )
 
-  const level = thinkingLevel(params.model)
   const startedAt = Date.now()
-  const interaction = await getAi().interactions.create(
-    {
-      model: params.model,
-      system_instruction: params.instructions,
-      input: params.input.map((item) => ({
-        type: item.role === "user" ? "user_input" : "model_output",
-        content: [{ type: "text", text: item.content }],
-      })),
-      tools: params.webSearch ? [{ type: "google_search" }] : undefined,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: params.schema,
+  const interaction = await withThinkingLevel(params.model, (level) =>
+    getAi().interactions.create(
+      {
+        model: params.model,
+        system_instruction: params.instructions,
+        input: params.input.map((item) => ({
+          type: item.role === "user" ? "user_input" : "model_output",
+          content: [{ type: "text", text: item.content }],
+        })),
+        tools: params.webSearch ? [{ type: "google_search" }] : undefined,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: params.schema,
+        },
+        safety_settings: safetySettings.length > 0 ? safetySettings : undefined,
+        generation_config: level ? { thinking_level: level } : undefined,
+        store: false,
       },
-      safety_settings: safetySettings.length > 0 ? safetySettings : undefined,
-      generation_config: level ? { thinking_level: level } : undefined,
-      store: false,
-    },
-    // 不重試：模型過載（503）時 SDK 預設會退避重試，實測會拖到數分鐘才回應
-    { timeout_ms: TIMEOUT_MS, retries: { strategy: "none" } }
+      // 不重試：模型過載（503）時 SDK 預設會退避重試，實測會拖到數分鐘才回應
+      { timeout_ms: TIMEOUT_MS, retries: { strategy: "none" } }
+    )
   )
   console.log(
     `gemini ${params.model} ${Date.now() - startedAt}ms${params.webSearch ? " (搜尋)" : ""}`
@@ -78,24 +111,25 @@ export async function geminiMediaText(params: {
   // 看圖時一併上網查證圖片出處（作品、角色等）
   webSearch?: boolean
 }): Promise<string | undefined> {
-  const level = thinkingLevel(params.model)
   const startedAt = Date.now()
-  const interaction = await getAi().interactions.create(
-    {
-      model: params.model,
-      input: [
-        { type: "text", text: params.prompt },
-        {
-          type: params.kind,
-          data: params.data.toString("base64"),
-          mime_type: params.mimeType,
-        },
-      ],
-      tools: params.webSearch ? [{ type: "google_search" }] : undefined,
-      generation_config: level ? { thinking_level: level } : undefined,
-      store: false,
-    },
-    { timeout_ms: TIMEOUT_MS, retries: { strategy: "none" } }
+  const interaction = await withThinkingLevel(params.model, (level) =>
+    getAi().interactions.create(
+      {
+        model: params.model,
+        input: [
+          { type: "text", text: params.prompt },
+          {
+            type: params.kind,
+            data: params.data.toString("base64"),
+            mime_type: params.mimeType,
+          },
+        ],
+        tools: params.webSearch ? [{ type: "google_search" }] : undefined,
+        generation_config: level ? { thinking_level: level } : undefined,
+        store: false,
+      },
+      { timeout_ms: TIMEOUT_MS, retries: { strategy: "none" } }
+    )
   )
   console.log(
     `gemini ${params.model} ${Date.now() - startedAt}ms (${params.kind}${params.webSearch ? "，搜尋" : ""})`
