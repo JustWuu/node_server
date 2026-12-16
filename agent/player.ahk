@@ -14,14 +14,14 @@ Play() {
     SendMode("Input")
     exe := "", width := 0, height := 0, steps := []
     Loop Read, A_ScriptFullPath {
-        if RegExMatch(A_LoopReadLine, "^;@window (.+) (\d+) (\d+)$", &m) {
+        if RegExMatch(A_LoopReadLine, "^`;@window (.+) (\d+) (\d+)$", &m) {
             exe := m[1], width := Integer(m[2]), height := Integer(m[3])
-        } else if SubStr(A_LoopReadLine, 1, 3) = ";@ " {
+        } else if SubStr(A_LoopReadLine, 1, 3) = "`;@ " {
             steps.Push(StrSplit(SubStr(A_LoopReadLine, 4), " "))
         }
     }
     if exe = ""
-        Fail("巨集檔缺少 ;@window 設定")
+        Fail("巨集檔缺少 `;@window 設定")
 
     hwnd := WinExist("ahk_exe " exe)
     if !hwnd

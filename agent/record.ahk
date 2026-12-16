@@ -103,15 +103,15 @@ StopRecord() {
             continue
         break
     }
-    text := "; 由 record.ahk 於 " FormatTime(, "yyyy-MM-dd HH:mm") " 錄製，可手動修改`n"
-        . "; ;@ 開頭的每一行為一個動作：與上一個動作的間隔毫秒 類型 參數`n"
-        . "; 類型：m 移動 x y、md/mu 滑鼠鍵按下/放開、w 滾輪、kd/ku 按鍵按下/放開（掃描碼）`n"
+    text := "`; 由 record.ahk 於 " FormatTime(, "yyyy-MM-dd HH:mm") " 錄製，可手動修改`n"
+        . "`; `;@ 開頭的每一行為一個動作：與上一個動作的間隔毫秒 類型 參數`n"
+        . "`; 類型：m 移動 x y、md/mu 滑鼠鍵按下/放開、w 滾輪、kd/ku 按鍵按下/放開（掃描碼）`n"
         . "#Requires AutoHotkey v2.0`n"
         . "#Include %A_ScriptDir%\..\player.ahk`n"
         . "Play()`n"
-        . ";@window " exeName " " winWidth " " winHeight "`n"
+        . "`;@window " exeName " " winWidth " " winHeight "`n"
     for event in events
-        text .= ";@ " event "`n"
+        text .= "`;@ " event "`n"
     DirCreate(A_ScriptDir "\macros")
     if FileExist(path)
         FileDelete(path)
