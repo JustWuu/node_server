@@ -13,6 +13,8 @@ linebot/{channelId}          機器人設定
 ├── images/{id}              DALL-E 產圖紀錄（只寫不讀）
 └── systemLogs/{id}          設定修改紀錄（只寫不讀）
 migrations/{migrationId}     已執行的一次性遷移
+machines/{machineId}         執行小程式（agent/）的電腦
+└── commands/{id}            bot 下給該電腦的 VM 指令
 ```
 
 ## linebot/{channelId}
@@ -77,8 +79,14 @@ migrations/{migrationId}     已執行的一次性遷移
 | repeat | 舊版欄位（`none`／`daily`／`weekly`），intervalMinutes 推出前建立的排程才有，執行時仍相容 |
 | userId / displayName | 建立排程的用戶 |
 | createdAt | |
+| vmScreenshot | 附綁定 VM 截圖的排程，只有管理員可以建立、刪除 |
+| vmSignature / vmCheckedAt | 上次截圖的 32x18 灰階值（base64）與時間，用來計算畫面差異 |
+| vmVerdict | AI 上次對畫面狀態的判斷 |
+| vmFailing | 上次截圖失敗 |
 
 由 AI 回覆的 `schedules` 欄位新增／刪除（任何人皆可，僅限同一聊天室，每個聊天室最多 20 個），增刪皆寫入 systemLogs（key 為 `schedule:add`／`schedule:delete`）。任務、時間、間隔皆相同的排程不重複建立；實際結果以「⏰」開頭的系統標記附在回覆最後一行。Cloud Scheduler 每 5 分鐘呼叫 `POST /schedule/run`（`X-Scheduler-Secret` 驗證），到期的排程先刪除（一次）或排定下次時間（重複）再交給 AI 執行並推播；`[Debug]` 模式的機器人不執行。
+
+附 VM 截圖的排程執行時，透過綁定的電腦擷取 VM 畫面（見 machines），把畫面描述（`describeImage`）、與上次截圖的差異比例、上次的判斷交給 AI；AI 回傳 `notify` 決定是否推播（沒有特別要求時只在狀態改變時通知），推播時附上截圖，沒推播的執行不寫入 history。截圖失敗時連續失敗只通知第一次，恢復時附註「VM 截圖已恢復」並一定推播。
 
 ## chats/{chatId}
 
@@ -120,6 +128,74 @@ migrations/{migrationId}     已執行的一次性遷移
 | 001-remove-random-reply-and-messages | 移除 `randomReply`、`randomReplyMax`、`randomReplyMin`（舊值備份至 systemLogs），刪除 `messages` 子集合 |
 | 002-voice-azure-to-gemini | 語音改用 Gemini TTS，`voice` 為 Azure 名稱（結尾 Neural）的改為 `Zephyr`（舊值備份至 systemLogs） |
 
+## machines/{machineId}
+
+在要監看的 VM 裡執行的小程式（`agent/`）。`pnpm agent:build` 產生 `dist-agent/vm-agent.zip`（`vm-agent.exe` 與 `vm-helper.exe`），Firebase 專案設定在打包時從 `.env` 寫入；放進 VM 解壓縮後執行 `vm-agent.exe`，第一次執行時輸入該 VM 的 Firebase 帳號，登入成功後以 Windows DPAPI 加密存成 exe 旁的 `credentials.dat`（綁定該 Windows 使用者，複製到別處無法解密；登入失敗時刪除重新輸入）。DPAPI 擋得住掃描明文檔案的竊密程式，擋不住在 VM 內以同一使用者執行的惡意程式，帳號外洩時到 Authentication 停用或改密碼。
+
+`vm-helper.exe` 由 `agent/vm-helper.cs` 以 Windows 內建的 csc.exe 編譯，負責截圖與 DPAPI 加解密：以 PowerShell 擷取螢幕會被 Defender（AMSI）判定為惡意腳本。截圖為整個螢幕，畫面鎖定、遠端桌面視窗最小化或斷線時無法截圖。
+
+machineId 為該 VM 的 Firebase Auth 帳號 uid，每台 VM 使用不同帳號；bot 以 `FB_BOT_EMAIL` 帳號登入後才能讀寫，與 `linebot` 的公開規則分開。
+
+| 欄位 | 說明 |
+| --- | --- |
+| machineId | 與文件 ID 相同 |
+| name | 電腦名稱（VM 的 hostname） |
+| channelId | 綁定的 LINE bot，每個 bot 只綁定一台電腦，綁定新電腦時解除舊的；未綁定時沒有此欄位 |
+| pairCode / pairCodeAt | 尚未綁定時小程式產生的 6 位數配對碼與產生時間，10 分鐘內有效，綁定後刪除 |
+| lastSeenAt | 小程式最後上線時間，每 5 分鐘更新 |
+
+管理員（`ADMIN_UID`）在 LINE 傳「綁定電腦 配對碼」綁定；指令由程式判斷，不經 AI。
+
+## machines/{machineId}/commands/{id}
+
+| 欄位 | 說明 |
+| --- | --- |
+| id | 與文件 ID 相同 |
+| action | `status` 回報在線、`screenshot` 擷取螢幕畫面 |
+| status | `pending` → `running` → `done`／`failed` |
+| result | 執行結果或失敗原因；`screenshot` 為電腦名稱 |
+| imagePath / signature | `screenshot`：截圖在 Storage 的路徑（`screenshots/{machineId}/{id}.jpg`，JPEG，寬度最大 1280）與 32x18 灰階值（base64） |
+| createdAt / finishedAt | |
+
+管理員傳「VM 狀態」、「VM 截圖」或附 VM 截圖的排程執行時寫入，bot 最多等 40 秒的結果（VM 關機、小程式沒開或 VM 卡死時回報沒有回應）。小程式只執行建立 30 秒內的指令（VM 關機時累積的指令不會補執行），依序執行，只做上述兩個動作。
+
+Firestore 規則（`BOT_UID` 換成 `FB_BOT_EMAIL` 帳號的 uid）：
+
+```
+match /machines/{machineId} {
+  allow read, write: if request.auth.uid == 'BOT_UID';
+  allow get: if request.auth.uid == machineId;
+  allow create: if request.auth.uid == machineId
+    && request.resource.data.machineId == machineId
+    && request.resource.data.keys().hasOnly(['machineId', 'name', 'lastSeenAt', 'pairCode', 'pairCodeAt']);
+  allow update: if request.auth.uid == machineId
+    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'lastSeenAt', 'pairCode', 'pairCodeAt']);
+  match /commands/{commandId} {
+    allow read, write: if request.auth.uid == 'BOT_UID';
+    allow read: if request.auth.uid == machineId;
+    allow update: if request.auth.uid == machineId
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'result', 'imagePath', 'signature', 'finishedAt']);
+  }
+}
+```
+
+Storage 規則（`BOT_UID` 同上；Storage 已有其他規則時，只把 `match /screenshots/...` 加進 `match /b/{bucket}/o` 內）：
+
+```
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /screenshots/{machineId}/{file} {
+      allow read: if request.auth.uid == 'BOT_UID';
+      allow create: if request.auth.uid == machineId
+        && request.resource.contentType == 'image/jpeg'
+        && request.resource.size < 2 * 1024 * 1024;
+    }
+  }
+}
+```
+
+LINE 以下載網址（帶 token）取圖，不受上述規則限制。截圖保留 7 天：在 Google Cloud 主控台 → Cloud Storage → bucket → 生命週期，新增規則「刪除物件」，條件為「存在時間 7 天」且「物件名稱前置字串 `screenshots/`」。刪除後 LINE 中的舊截圖也會無法開啟。
 ## 已移除
 
 - `linebot/{channelId}/history` 子集合：所有聊天室共用一份，AI 會看到其他群組的對話，已改為 `chats/{chatId}/history`；舊資料保留未刪除、不再讀寫

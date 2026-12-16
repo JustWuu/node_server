@@ -73,6 +73,9 @@ export interface ReplyMessage {
   memeKeywords?: string[]
   // 這則回覆的情緒，顯示在機器人名稱旁（例如「豆花（開心）」）
   mood?: Mood
+  // 僅 VM 截圖排程：這次是否推播，以及對畫面狀態的判斷（存到排程供下次比較）
+  notify?: boolean
+  vmVerdict?: string
 }
 
 export type Mood = "normal" | "happy" | "angry" | "shy" | "sad" | "translator"
@@ -108,6 +111,8 @@ export interface ScheduleAction {
   runAt: string
   // 重複間隔（分鐘），0 為只執行一次
   intervalMinutes: number
+  // 僅管理員：執行時附上綁定 VM 的截圖
+  vmScreenshot?: boolean
 }
 
 // linebot/{channelId}/schedules/{id}
@@ -125,6 +130,15 @@ export interface Schedule {
   userId: string
   displayName: string
   createdAt: number
+  // 附 VM 截圖的排程（僅管理員可建立、刪除）
+  vmScreenshot?: boolean
+  // 上次截圖的縮圖灰階值（base64）與時間，用來計算畫面差異
+  vmSignature?: string
+  vmCheckedAt?: number
+  // AI 上次對畫面狀態的判斷，供這次比較狀態是否改變
+  vmVerdict?: string
+  // 上次截圖失敗，連續失敗只通知第一次，恢復時再通知
+  vmFailing?: boolean
 }
 
 // 多筆資訊以 Flex 輪播呈現，沒有的欄位為空字串
@@ -135,4 +149,34 @@ export interface Card {
   imageUrl: string
   // 店家、景點等地點的地址，有值時「查看」改連到 Google 地圖
   address: string
+}
+
+// machines/{machineId}：執行監看小程式（agent/）的 VM，machineId 為該 VM 的 Firebase 帳號 uid
+export interface Machine {
+  machineId: string
+  // 電腦名稱（VM 的 hostname）
+  name: string
+  // 綁定的 LINE bot，每個 bot 只綁定一台電腦；未綁定時沒有此欄位
+  channelId?: string
+  // 尚未綁定時的配對碼與產生時間（毫秒）
+  pairCode?: string
+  pairCodeAt?: number
+  lastSeenAt: number
+}
+
+export type MachineAction = "status" | "screenshot"
+
+// machines/{machineId}/commands/{id}
+export interface MachineCommand {
+  id: string
+  action: MachineAction
+  // pending 等待電腦接收、running 執行中、done 完成、failed 失敗
+  status: "pending" | "running" | "done" | "failed"
+  // 執行結果或失敗原因；screenshot 為電腦名稱
+  result?: string
+  // screenshot：上傳到 Storage 的路徑，以及縮圖灰階值（base64，32x18）
+  imagePath?: string
+  signature?: string
+  createdAt: number
+  finishedAt?: number
 }

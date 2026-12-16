@@ -14,7 +14,10 @@ import {
   limit,
   writeBatch,
   setDoc,
+  onSnapshot,
 } from "firebase/firestore"
+import { getAuth, signInWithEmailAndPassword } from "firebase/auth"
+import { getStorage, ref, getBytes, getDownloadURL } from "firebase/storage"
 import { generateRandomString } from "@/utils/useRandom.js"
 
 initializeApp({
@@ -27,6 +30,7 @@ initializeApp({
 })
 
 const db = getFirestore()
+// getAuth、getStorage 用到時才呼叫：getAuth 在 API key 無效時會直接拋錯，不可影響其他功能啟動
 
 const errorMessage = {
   "permission-denied": "權限不足",
@@ -205,6 +209,64 @@ export async function deleteCollection(col: string): Promise<number> {
     await batch.commit()
   }
   return querySnapshot.size
+}
+
+/**
+ * 以 bot 專用帳號登入，machines 集合的規則只允許此帳號下指令
+ * 未設定 FB_BOT_EMAIL、FB_BOT_PASSWORD 時回傳 false；linebot 等集合不需登入，不受影響
+ */
+export async function signInBot(): Promise<boolean> {
+  const auth = getAuth()
+  if (auth.currentUser) return true
+  const email = process.env.FB_BOT_EMAIL
+  const password = process.env.FB_BOT_PASSWORD
+  if (!email || !password) return false
+  await signInWithEmailAndPassword(auth, email, password)
+  return true
+}
+/**
+ * 監聽文件直到 done 成立，逾時或發生錯誤時回傳最後讀到的資料（可能為 undefined）
+ */
+export function waitForDocument(
+  col: string,
+  document: string,
+  done: (data: any) => boolean,
+  timeoutMs: number
+): Promise<any> {
+  return new Promise((resolve) => {
+    let last: any
+    const finish = () => {
+      clearTimeout(timer)
+      unsubscribe()
+      resolve(last)
+    }
+    const timer = setTimeout(finish, timeoutMs)
+    const unsubscribe = onSnapshot(
+      doc(db, col, document),
+      (snap) => {
+        last = snap.data()
+        if (last && done(last)) finish()
+      },
+      (error) => {
+        console.log("waitForDocument error:", error)
+        finish()
+      }
+    )
+  })
+}
+
+/**
+ * 讀取 Storage 的檔案內容與下載網址（網址帶有 token，LINE 可直接取用）
+ */
+export async function getStorageFile(
+  path: string
+): Promise<{ data: Buffer; url: string }> {
+  const fileRef = ref(getStorage(), path)
+  const [data, url] = await Promise.all([
+    getBytes(fileRef),
+    getDownloadURL(fileRef),
+  ])
+  return { data: Buffer.from(data), url }
 }
 
 /**

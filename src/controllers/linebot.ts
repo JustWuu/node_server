@@ -35,6 +35,7 @@ import {
   transcribeAudio,
 } from "@/utils/useAi.js"
 import { time as getTime } from "@/utils/useTime.js"
+import { handleMachineCommand } from "./machine.js"
 
 export const getClientConfig = (channelId: string): ClientConfig => ({
   channelAccessToken: process.env[`CHANNEL_${channelId}_ACCESS_TOKEN`] || "",
@@ -533,6 +534,26 @@ const handleEvent = async (
     event.message.type === "text" &&
     event.source!.userId == process.env.ADMIN_UID
   ) {
+    // 查詢綁定電腦的 VM 狀態、截圖，由程式判斷指令，不經 AI
+    const machineReply = await handleMachineCommand(
+      channelId,
+      event.message.text
+    )
+    if (machineReply?.imageUrl) {
+      // 截圖：以圖片訊息送出（meme 類型即送出網址的圖片），說明文字另送一則
+      return reply(
+        channelData,
+        event.replyToken,
+        machineReply.imageUrl,
+        "meme",
+        {
+          notes: machineReply.text,
+        }
+      )
+    }
+    if (machineReply) {
+      return reply(channelData, event.replyToken, machineReply.text)
+    }
     switch (event.message.text) {
       case "Debug Start": {
         await updateDocument("linebot", channelId, { mod: "[Debug]" })

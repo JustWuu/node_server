@@ -460,7 +460,7 @@ async function getSchedulesText(
   return schedules
     .map(
       (s) =>
-        `[id:${s.id}] ${formatLocalTime(s.runAt)}（${formatInterval(scheduleIntervalMinutes(s))}）${s.task}`
+        `[id:${s.id}] ${formatLocalTime(s.runAt)}（${formatInterval(scheduleIntervalMinutes(s))}）${s.task}${s.vmScreenshot ? "（附 VM 截圖）" : ""}`
     )
     .join("\n")
 }
@@ -488,6 +488,8 @@ async function processSchedules(
   )
   let count = existing.length
   const notes: string[] = []
+  // 附 VM 截圖的排程會把 VM 畫面推播到聊天室，只有管理員可以建立、刪除
+  const isAdmin = !!userId && userId === process.env.ADMIN_UID
   // 與設定修改相同，增刪排程皆寫入 systemLogs 以便追查
   const log = (key: string, before: unknown, after: unknown) =>
     addDocument(`linebot/${channelId}/systemLogs`, {
@@ -550,6 +552,7 @@ async function processSchedules(
           )
           continue
         }
+        const vmScreenshot = isAdmin && !!action.vmScreenshot
         const schedule = {
           chatId,
           task: action.task,
@@ -558,16 +561,30 @@ async function processSchedules(
           userId,
           displayName,
           createdAt: getTime(),
+          ...(vmScreenshot && { vmScreenshot }),
         }
         await addDocument(col, schedule)
         await log("schedule:add", null, schedule)
         existing.push(schedule as Schedule)
         count++
-        notes.push(scheduleNote("已排程", action.task, runAt, intervalMinutes))
+        notes.push(
+          scheduleNote(
+            vmScreenshot ? "已排程（附 VM 截圖）" : "已排程",
+            action.task,
+            runAt,
+            intervalMinutes
+          )
+        )
       } else if (action.action === "delete") {
         // 只能刪除同一個聊天室的排程
         const schedule: Schedule | undefined = await getDocument(col, action.id)
         if (schedule?.chatId === chatId) {
+          if (schedule.vmScreenshot && !isAdmin) {
+            notes.push(
+              scheduleNote("排程未取消（只有管理員可以取消）", schedule.task)
+            )
+            continue
+          }
           await deleteDocument(col, action.id)
           await log("schedule:delete", schedule, null)
           count--
@@ -602,6 +619,8 @@ export async function chat(
     allowMeme?: boolean
     // 本則訊息的 LINE 傳送時間，對話紀錄只取此時間之前
     until?: number
+    // 執行附 VM 截圖的排程：AI 另外回傳是否推播（notify）與畫面狀態的判斷（vmVerdict）
+    vmCheck?: boolean
   } = {}
 ): Promise<ReplyMessage | undefined> {
   const time = date()
@@ -614,6 +633,7 @@ export async function chat(
     hint,
     allowMeme,
     until,
+    vmCheck,
   } = options
   const memeText = allowMeme
     ? "\n\n你可以改用 MyGO、Ave Mujica 的動畫截圖梗圖回覆（只送圖、不送文字）：你想說的話很適合用某句動畫台詞表達、或用梗圖回應更生動有趣時就可以用；有人要求你傳梗圖、圖片或某句台詞時一定要用；一般問答、查資料或需要完整說明時不要用。要用時在 memeKeywords 填 1～3 個想表達的台詞或關鍵詞（例如「已經結束了」「為什麼」「好耶」；對方指定台詞時填該台詞原文；沒有指定時依對話情境填想表達的情緒或台詞，不要填「梗圖」「圖片」或人名），message 仍需填寫你想表達的意思。"
@@ -678,7 +698,7 @@ export async function chat(
           `${key}（${settingDescriptions[key] || ""}）: ${Array.isArray(option) ? option.join(" | ") : option}`
       )
       .join("\n")
-    settingsText = `\n\n當前用戶是管理員。只有在管理員明確要求修改機器人設定時，才透過 settings 欄位修改，否則 settings 回空陣列。\n目前設定：${JSON.stringify(currentSettings)}\n可修改的設定與允許的值（value 一律以字串表示）：\n${optionsText}`
+    settingsText = `\n\n當前用戶是管理員。只有在管理員明確要求修改機器人設定時，才透過 settings 欄位修改，否則 settings 回空陣列。\n目前設定：${JSON.stringify(currentSettings)}\n可修改的設定與允許的值（value 一律以字串表示）：\n${optionsText}${chatId ? "\n管理員要求的排程需要查看 VM（虛擬機）畫面時（例如定時看遊戲有沒有停止、畫面有沒有異常），該排程的 vmScreenshot 填 true，執行時系統會附上 VM 畫面的描述與和上次截圖的差異，並可只在需要時才推播；task 要寫清楚要檢查什麼、什麼情況要通知。" : ""}`
   }
 
   try {
@@ -874,10 +894,36 @@ export async function chat(
                     type: "integer",
                     description: `重複間隔（分鐘），0 表示只執行一次，重複時最小 ${MIN_INTERVAL_MINUTES}；例如每 5 分鐘填 5、每小時 60、每天 1440、每週 10080；delete 時填 0`,
                   },
+                  ...(isAdmin && {
+                    vmScreenshot: {
+                      type: "boolean",
+                      description:
+                        "執行時是否附上 VM 截圖（需要查看 VM 畫面的排程才填 true）；delete 時填 false",
+                    },
+                  }),
                 },
-                required: ["action", "id", "task", "runAt", "intervalMinutes"],
+                required: [
+                  "action",
+                  "id",
+                  "task",
+                  "runAt",
+                  "intervalMinutes",
+                  ...(isAdmin ? ["vmScreenshot"] : []),
+                ],
                 additionalProperties: false,
               },
+            },
+          }),
+          ...(vmCheck && {
+            notify: {
+              type: "boolean",
+              description:
+                "這次是否要推播給聊天室；依任務要求判斷，沒有特別要求時只在畫面狀態和上次判斷不同時（例如剛停止、恢復正常）填 true",
+            },
+            vmVerdict: {
+              type: "string",
+              description:
+                "這次對 VM 畫面狀態的判斷（30 字以內，例如「遊戲正常進行中」「遊戲畫面停住」「跳出錯誤視窗」），下次執行時會提供給你比較",
             },
           }),
           ...(isAdmin && {
@@ -922,6 +968,7 @@ export async function chat(
           ...(allowMeme ? ["memeKeywords"] : []),
           ...(canDirectMessage ? ["directMessages"] : []),
           ...(chatId ? ["schedules"] : []),
+          ...(vmCheck ? ["notify", "vmVerdict"] : []),
           ...(isAdmin ? ["settings"] : []),
         ],
         additionalProperties: false,
