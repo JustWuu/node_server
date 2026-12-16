@@ -35,7 +35,7 @@ import {
   transcribeAudio,
 } from "@/utils/useAi.js"
 import { time as getTime } from "@/utils/useTime.js"
-import { handleMachineCommand } from "./machine.js"
+import { captureScreenshot, handleMachineCommand } from "./machine.js"
 
 export const getClientConfig = (channelId: string): ClientConfig => ({
   channelAccessToken: process.env[`CHANNEL_${channelId}_ACCESS_TOKEN`] || "",
@@ -340,6 +340,8 @@ export interface ReplyOptions {
   sing?: boolean
   // 依情緒在名稱旁標示，例如「豆花（開心）」；normal 或未提供時用原本的名稱
   mood?: Mood
+  // 接在主訊息與附註後的圖片網址（例如 VM 截圖）
+  imageUrl?: string
 }
 
 const MOOD_LABELS: Record<Exclude<Mood, "normal">, string> = {
@@ -420,6 +422,13 @@ export const buildMessages = async (
     } else {
       messages.push({ type: "text", text: options.notes })
     }
+  }
+  if (options.imageUrl) {
+    messages.push({
+      type: "image",
+      originalContentUrl: options.imageUrl,
+      previewImageUrl: options.imageUrl,
+    })
   }
   if (options.cards?.length) {
     const cardsMessage = await buildCardsMessage(options.cards, message)
@@ -762,10 +771,43 @@ const handleEvent = async (
         chatCompletion.directMessages
       )
     : []
-  const notes = [...(chatCompletion.systemNotes || []), ...dmNotes].join("\n")
+  // 管理員要求看 VM 畫面：截圖後請 AI 依畫面重新回覆，截圖接在回覆後
+  let vmImageUrl: string | undefined
+  let vmNote = ""
+  if (
+    chatCompletion.takeVmScreenshot &&
+    source?.userId === process.env.ADMIN_UID
+  ) {
+    const shot = await captureScreenshot(channelId)
+    if (shot.ok) {
+      vmImageUrl = shot.url
+      const description = await describeImage(shot.data, "image/jpeg")
+      // 不帶 userId、chatId：只重寫這次的回覆，不重複處理排程、設定、用戶分析
+      const followUp = await chat(
+        channelData,
+        `${displayName !== "" ? `我是「${displayName}」，` : ""}${text}`,
+        "",
+        "",
+        {
+          historyChatId: chatId,
+          until: event.timestamp,
+          hint: `你剛擷取了 VM「${shot.name}」目前的畫面，畫面描述：\n${description || "無法取得"}\n請依對方的要求，用你的語氣說明畫面內容（截圖會附在你的回覆後）；memories 回空陣列。`,
+        }
+      )
+      if (followUp) {
+        chatCompletion.message = followUp.message
+        chatCompletion.mood = followUp.mood
+      }
+    } else {
+      vmNote = `🖥️ ${shot.message}`
+    }
+  }
+  const notes = [...(chatCompletion.systemNotes || []), ...dmNotes, vmNote]
+    .filter(Boolean)
+    .join("\n")
 
-  // AI 想用梗圖時搜尋台詞並挑選；找不到合適的就改回文字
-  const memeKeywords = chatCompletion.memeKeywords || []
+  // AI 想用梗圖時搜尋台詞並挑選；找不到合適的就改回文字（附 VM 截圖時不用梗圖）
+  const memeKeywords = vmImageUrl ? [] : chatCompletion.memeKeywords || []
   let memeCandidates =
     memeKeywords.length > 0 ? await searchMemes(memeKeywords) : []
   // 關鍵詞搜尋不到台詞時，改從隨機抽出的梗圖中挑一張（AI 已決定要用梗圖）
@@ -780,7 +822,7 @@ const handleEvent = async (
   // 記錄自己的回覆到 history
   await addHistory(channelData.channelId, chatId, {
     // 卡片標題、梗圖、排程與私訊結果一併記錄，讓 AI 記得做過什麼
-    message: `[你(${channelData.name})的回覆] ${meme ? `（傳了梗圖「${meme.caption}」）` : chatCompletion.message}${chatCompletion.cards?.length ? `（卡片：${chatCompletion.cards.map((card) => card.title).join("、")}）` : ""}${notes ? `\n${notes}` : ""}`,
+    message: `[你(${channelData.name})的回覆] ${meme ? `（傳了梗圖「${meme.caption}」）` : chatCompletion.message}${chatCompletion.cards?.length ? `（卡片：${chatCompletion.cards.map((card) => card.title).join("、")}）` : ""}${vmImageUrl ? "（附 VM 截圖）" : ""}${notes ? `\n${notes}` : ""}`,
     userId: "ai",
     createdAt: getTime(),
   })
@@ -798,6 +840,7 @@ const handleEvent = async (
     notes,
     sing: singRequested,
     mood: chatCompletion.mood,
+    imageUrl: vmImageUrl,
   }
 
   // 明確要求時一定用語音；回覆含網址時改用文字，語音唸不出可點的連結

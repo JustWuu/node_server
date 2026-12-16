@@ -73,6 +73,8 @@ export interface ReplyMessage {
   memeKeywords?: string[]
   // 這則回覆的情緒，顯示在機器人名稱旁（例如「豆花（開心）」）
   mood?: Mood
+  // 僅管理員：要求現在查看 VM 畫面時為 true，系統截圖後請 AI 依畫面重新回覆
+  takeVmScreenshot?: boolean
   // 僅 VM 截圖排程：這次是否推播，以及對畫面狀態的判斷（存到排程供下次比較）
   notify?: boolean
   vmVerdict?: string

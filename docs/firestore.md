@@ -157,7 +157,9 @@ machineId 為該 VM 的 Firebase Auth 帳號 uid，每台 VM 使用不同帳號�
 | imagePath / signature | `screenshot`：截圖在 Storage 的路徑（`screenshots/{machineId}/{id}.jpg`，JPEG，寬度最大 1280）與 32x18 灰階值（base64） |
 | createdAt / finishedAt | |
 
-管理員傳「VM 狀態」、「VM 截圖」或附 VM 截圖的排程執行時寫入，bot 最多等 40 秒的結果（VM 關機、小程式沒開或 VM 卡死時回報沒有回應）。小程式只執行建立 30 秒內的指令（VM 關機時累積的指令不會補執行），依序執行，只做上述兩個動作。
+管理員用一般對話要求看 VM 畫面（例如「現在截圖給我看」）時，AI 回傳 `takeVmScreenshot`，程式截圖後把畫面描述交給 AI 重新回覆（不帶 userId、chatId，不重複處理排程、設定），截圖附在回覆後。
+
+管理員傳「VM 狀態」、「VM 截圖」、以一般對話要求截圖，或附 VM 截圖的排程執行時寫入，bot 最多等 40 秒的結果（VM 關機、小程式沒開或 VM 卡死時回報沒有回應）。小程式只執行建立 30 秒內的指令（VM 關機時累積的指令不會補執行），依序執行，只做上述兩個動作。
 
 Firestore 規則（`BOT_UID` 換成 `FB_BOT_EMAIL` 帳號的 uid）：
 
