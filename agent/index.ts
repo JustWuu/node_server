@@ -1,0 +1,279 @@
+// 在 VM 裡執行的監看小程式：pnpm agent（需先 pnpm agent:build 產生 vm-helper.exe），或打包後的 vm-agent.exe
+// 以電腦專用的 Firebase 帳號登入，接收 LINE bot 寫入 machines/{uid}/commands 的指令，回報在線狀態、擷取螢幕畫面
+import dotenv from "dotenv"
+import { execFile } from "child_process"
+import { existsSync } from "fs"
+import { readFile, unlink, writeFile } from "fs/promises"
+import { hostname, tmpdir } from "os"
+import { dirname, join } from "path"
+import { createInterface } from "readline"
+import { initializeApp } from "firebase/app"
+import { getAuth, signInWithEmailAndPassword } from "firebase/auth"
+import { getStorage, ref, uploadBytes } from "firebase/storage"
+import {
+  getFirestore,
+  collection,
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  onSnapshot,
+  query,
+  where,
+} from "firebase/firestore"
+import type { MachineAction, MachineCommand } from "../src/types.js"
+
+// 打包時 agent/build.mjs 會把 AGENT_PACKAGED 與 Firebase 專案設定（公開資訊）寫入 exe
+const packaged = process.env.AGENT_PACKAGED === "1"
+// 打包後 vm-helper.exe、帳密檔放在 exe 旁；以 pnpm agent 執行時讀取專案的 .env，帳密檔放在 agent/
+if (!packaged) dotenv.config()
+const baseDir = packaged
+  ? dirname(process.execPath)
+  : join(process.cwd(), "agent")
+const helperPath = packaged
+  ? join(baseDir, "vm-helper.exe")
+  : join(process.cwd(), "dist-agent", "vm-helper.exe")
+// 以目前 Windows 使用者的 DPAPI 加密，複製到其他電腦或使用者無法解密
+const credentialsPath = join(baseDir, "credentials.dat")
+
+// 超過時間才收到的指令不執行（電腦關機或小程式沒開時累積的指令），需小於 bot 等待結果的 40 秒
+const STALE_MS = 30_000
+const HEARTBEAT_MS = 5 * 60 * 1000
+const HELPER_TIMEOUT_MS = 60_000
+
+const app = initializeApp({
+  apiKey: process.env.FB_API_KEY,
+  authDomain: process.env.FB_AUTH_DOMAIN,
+  projectId: process.env.FB_PROJECT_ID,
+  storageBucket: process.env.FB_STORAGE_BUCKET,
+  messagingSenderId: process.env.FB_MESSAGING_SENDER_ID,
+  appId: process.env.FB_APP_ID,
+})
+const db = getFirestore(app)
+const storage = getStorage(app)
+
+/**
+ * 執行 vm-helper.exe（截圖、DPAPI 加解密），input 由 stdin 傳入，避免帳密出現在命令列
+ */
+const helper = (args: string[], input = ""): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const child = execFile(
+      helperPath,
+      args,
+      { timeout: HELPER_TIMEOUT_MS, windowsHide: true },
+      (error, stdout, stderr) => {
+        if (error) reject(new Error(stderr.trim() || error.message))
+        else resolve(stdout.trim())
+      }
+    )
+    child.stdin?.end(input)
+  })
+
+/**
+ * 讀取加密保存的帳密；沒有時請使用者輸入（登入成功後才保存）
+ */
+const loadCredentials = async (): Promise<{
+  email: string
+  password: string
+  saved: boolean
+}> => {
+  if (existsSync(credentialsPath)) {
+    const json = await helper(
+      ["unprotect"],
+      await readFile(credentialsPath, "utf8")
+    )
+    return { ...JSON.parse(json), saved: true }
+  }
+  console.log(
+    "第一次執行，請輸入這台電腦的 Firebase 帳號（加密後保存在 credentials.dat）"
+  )
+  // 以 async iterator 逐行讀取：會暫存提早送達的行（例如一次貼上兩行），不會遺失
+  const rl = createInterface({ input: process.stdin })
+  const lines = rl[Symbol.asyncIterator]()
+  const ask = async (question: string) => {
+    process.stdout.write(question)
+    return String((await lines.next()).value ?? "").trim()
+  }
+  const email = await ask("Email：")
+  const password = await ask("密碼：")
+  rl.close()
+  return { email, password, saved: false }
+}
+
+interface HandlerResult {
+  result: string
+  imagePath?: string
+  signature?: string
+}
+
+// 固定的動作，不執行指令以外的任何內容；imagePath 為截圖要上傳到 Storage 的路徑
+const handlers: Record<
+  MachineAction,
+  (imagePath: string) => Promise<HandlerResult>
+> = {
+  status: async () => ({ result: `電腦「${hostname()}」在線` }),
+  screenshot: async (imagePath) => {
+    const file = join(tmpdir(), `vm-agent-${Date.now()}.jpg`)
+    try {
+      const signature = await helper(["screenshot", file]).catch((error) => {
+        throw new Error(
+          `無法擷取畫面：${error.message}（畫面鎖定、遠端桌面視窗最小化或斷線時無法截圖）`
+        )
+      })
+      await uploadBytes(ref(storage, imagePath), await readFile(file), {
+        contentType: "image/jpeg",
+      })
+      // 截圖時 result 為電腦名稱，bot 用來標示畫面來源
+      return { result: hostname(), imagePath, signature }
+    } finally {
+      await unlink(file).catch(() => {})
+    }
+  },
+}
+
+// 打包成 exe 時不能使用 top-level await，啟動流程放在 main
+const main = async () => {
+  const credentials = await loadCredentials()
+  const { user } = await signInWithEmailAndPassword(
+    getAuth(app),
+    credentials.email,
+    credentials.password
+  ).catch(async (error) => {
+    // 保存的帳密失效（改密碼、帳號停用）時刪除，下次執行重新輸入
+    if (credentials.saved) await unlink(credentialsPath).catch(() => {})
+    throw new Error(
+      `登入失敗（${error.code || error.message}），請重新執行並輸入帳號密碼`
+    )
+  })
+  if (!credentials.saved) {
+    await writeFile(
+      credentialsPath,
+      await helper(
+        ["protect"],
+        JSON.stringify({
+          email: credentials.email,
+          password: credentials.password,
+        })
+      )
+    )
+    console.log("帳號已加密保存，下次執行不用再輸入")
+  }
+  const machineRef = doc(db, "machines", user.uid)
+  const name = hostname()
+
+  // 尚未綁定時產生配對碼，在 LINE 對 bot 傳「綁定電腦 配對碼」完成綁定
+  const machine = (await getDoc(machineRef)).data()
+  if (machine?.channelId) {
+    await setDoc(
+      machineRef,
+      { machineId: user.uid, name, lastSeenAt: Date.now() },
+      { merge: true }
+    )
+  } else {
+    const pairCode = String(Math.floor(Math.random() * 1_000_000)).padStart(
+      6,
+      "0"
+    )
+    await setDoc(
+      machineRef,
+      {
+        machineId: user.uid,
+        name,
+        lastSeenAt: Date.now(),
+        pairCode,
+        pairCodeAt: Date.now(),
+      },
+      { merge: true }
+    )
+    console.log(
+      `尚未綁定，請在 10 分鐘內以管理員身分對 LINE bot 傳「綁定電腦 ${pairCode}」`
+    )
+  }
+
+  let boundChannelId = machine?.channelId
+  onSnapshot(machineRef, (snap) => {
+    const channelId = snap.data()?.channelId
+    if (channelId !== boundChannelId) {
+      console.log(channelId ? `已綁定 LINE bot ${channelId}` : "已解除綁定")
+      boundChannelId = channelId
+    }
+  })
+
+  setInterval(() => {
+    updateDoc(machineRef, { lastSeenAt: Date.now() }).catch((error) =>
+      console.log("heartbeat error:", error)
+    )
+  }, HEARTBEAT_MS)
+
+  /**
+   * 執行一筆指令並回報結果
+   */
+  const execute = async (id: string, command: MachineCommand) => {
+    const commandRef = doc(machineRef, "commands", id)
+    if (Date.now() - command.createdAt > STALE_MS) {
+      await updateDoc(commandRef, {
+        status: "failed",
+        result: "指令逾時，未執行",
+        finishedAt: Date.now(),
+      })
+      return
+    }
+    const handler = handlers[command.action]
+    if (!handler) {
+      await updateDoc(commandRef, {
+        status: "failed",
+        result: `不支援的動作：${command.action}`,
+        finishedAt: Date.now(),
+      })
+      return
+    }
+
+    console.log(`執行 ${command.action}`)
+    await updateDoc(commandRef, { status: "running" })
+    try {
+      const result = await handler(`screenshots/${user.uid}/${id}.jpg`)
+      await updateDoc(commandRef, {
+        status: "done",
+        ...result,
+        finishedAt: Date.now(),
+      })
+      console.log(result.result)
+    } catch (error) {
+      const result = error instanceof Error ? error.message : String(error)
+      await updateDoc(commandRef, {
+        status: "failed",
+        result,
+        finishedAt: Date.now(),
+      })
+      console.log(`失敗：${result}`)
+    }
+  }
+
+  // 指令依序執行，避免同時截圖
+  let queue = Promise.resolve()
+  // 重新連線時同一筆指令可能再次出現，只執行一次
+  const received = new Set<string>()
+  onSnapshot(
+    query(collection(machineRef, "commands"), where("status", "==", "pending")),
+    (snap) => {
+      for (const change of snap.docChanges()) {
+        if (change.type !== "added" || received.has(change.doc.id)) continue
+        received.add(change.doc.id)
+        const command = change.doc.data() as MachineCommand
+        queue = queue
+          .then(() => execute(change.doc.id, command))
+          .catch((error) => console.log("execute error:", error))
+      }
+    },
+    (error) => console.log("commands listener error:", error)
+  )
+
+  console.log(`電腦「${name}」已上線，等待指令中`)
+}
+
+main().catch((error) => {
+  console.log("啟動失敗：", error instanceof Error ? error.message : error)
+  // 雙擊 exe 執行時視窗會立刻關閉，等按 Enter 才結束，才看得到錯誤
+  createInterface({ input: process.stdin }).once("line", () => process.exit(1))
+  console.log("按 Enter 結束")
+})
