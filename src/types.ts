@@ -75,6 +75,11 @@ export interface ReplyMessage {
   mood?: Mood
   // 僅管理員：要求現在查看 VM 畫面時為 true，系統截圖後請 AI 依畫面重新回覆
   takeVmScreenshot?: boolean
+  // 僅管理員：提到巨集（執行、停止、清單、紀錄）時為 true，系統讀取巨集資料後請 AI 再回覆一次
+  needMacroInfo?: boolean
+  // 僅讀取巨集資料後的回覆：要執行的巨集名稱（空字串為不執行）、是否停止執行中的巨集
+  runMacro?: string
+  stopMacro?: boolean
   // 僅 VM 截圖排程：這次是否推播，以及對畫面狀態的判斷（存到排程供下次比較）
   notify?: boolean
   vmVerdict?: string
@@ -165,14 +170,19 @@ export interface Machine {
   pairCodeAt?: number
   // 小程式最後上線時間，每分鐘更新；正常關閉時設為 0
   lastSeenAt: number
+  // VM 的 macros 資料夾中的巨集名稱，隨心跳更新
+  macros?: string[]
 }
 
-export type MachineAction = "status" | "screenshot"
+export type MachineAction = "status" | "screenshot" | "runMacro" | "stopMacro"
 
 // machines/{machineId}/commands/{id}
 export interface MachineCommand {
   id: string
   action: MachineAction
+  // runMacro：巨集名稱與要求執行的聊天室（完成時推播到此）
+  macroName?: string
+  chatId?: string
   // pending 等待電腦接收、running 執行中、done 完成、failed 失敗
   status: "pending" | "running" | "done" | "failed"
   // 執行結果或失敗原因；screenshot 為電腦名稱
@@ -182,4 +192,23 @@ export interface MachineCommand {
   signature?: string
   createdAt: number
   finishedAt?: number
+}
+
+// machines/{machineId}/macroRuns/{id}：巨集的執行紀錄，id 與 runMacro 指令相同
+export interface MacroRun {
+  id: string
+  name: string
+  // 要求執行的聊天室，完成時推播到此
+  chatId: string
+  // done 完成、stopped 被停止（LINE 或 VM 內按 F10）、failed 失敗、interrupted 小程式重新啟動時仍在執行
+  status: "running" | "done" | "stopped" | "failed" | "interrupted"
+  startedAt: number
+  finishedAt?: number
+  durationMs?: number
+  // 失敗原因
+  error?: string
+  // 結束時的截圖路徑（Storage）
+  imagePath?: string
+  // bot 是否已推播完成通知
+  notified: boolean
 }

@@ -1,16 +1,92 @@
 import { messagingApi } from "@line/bot-sdk"
-import { ChannelData, Schedule } from "@/types.js"
+import {
+  ChannelData,
+  Machine,
+  MachineCommand,
+  MacroRun,
+  Schedule,
+} from "@/types.js"
 import {
   getCollection,
+  getDocument,
   queryCollection,
   updateDocument,
   deleteDocument,
+  signInBot,
+  getStorageFile,
 } from "@/utils/useFirebase.js"
 import { addHistory } from "@/utils/useHistory.js"
 import { chat, describeImage, scheduleIntervalMinutes } from "@/utils/useAi.js"
 import { time as getTime, formatLocalTime } from "@/utils/useTime.js"
 import { buildMessages, getClientConfig } from "./linebot.js"
-import { captureScreenshot, signatureDiff } from "./machine.js"
+import { captureScreenshot, describeRun, signatureDiff } from "./machine.js"
+
+/**
+ * 推播已結束但尚未通知的巨集執行結果（附結束時的截圖）到要求執行的聊天室，回傳推播筆數
+ * 小程式無法直接通知 bot，由 Cloud Scheduler 每 5 分鐘呼叫時檢查
+ */
+export async function notifyFinishedMacros(): Promise<number> {
+  if (!(await signInBot())) return 0
+  const machines: Machine[] = await getCollection("machines")
+  let count = 0
+  for (const machine of machines) {
+    if (!machine.channelId) continue
+    const channelData: ChannelData | undefined = await getDocument(
+      "linebot",
+      machine.channelId
+    )
+    if (!channelData) continue
+    const col = `machines/${machine.machineId}/macroRuns`
+    const runs: MacroRun[] = await queryCollection(col, "notified", "==", false)
+    for (const run of runs) {
+      if (run.status === "running") continue
+      try {
+        // 先標記已通知，推播失敗也不會每 5 分鐘重複推播
+        await updateDocument(col, run.id, { notified: true })
+        // 紀錄由 VM 寫入，VM 不受信任：只推播 bot 自己下過、名稱與聊天室都相符的執行指令，避免被偽造推播到其他聊天室
+        const command: MachineCommand | undefined = await getDocument(
+          `machines/${machine.machineId}/commands`,
+          run.id
+        )
+        if (
+          command?.action !== "runMacro" ||
+          command.macroName !== run.name ||
+          command.chatId !== run.chatId
+        ) {
+          console.log(`macro run ${run.id} 沒有對應的執行指令，不推播`)
+          continue
+        }
+        const message = `🎮 巨集「${run.name}」${describeRun({ ...run, error: run.error?.slice(0, 200) })}`
+        const messages: messagingApi.Message[] = [
+          { type: "text", text: message },
+        ]
+        // 截圖讀取失敗（例如已被生命週期規則刪除）時只送文字
+        const image = run.imagePath
+          ? await getStorageFile(run.imagePath).catch(() => undefined)
+          : undefined
+        if (image) {
+          messages.push({
+            type: "image",
+            originalContentUrl: image.url,
+            previewImageUrl: image.url,
+          })
+        }
+        await new messagingApi.MessagingApiClient(
+          getClientConfig(machine.channelId)
+        ).pushMessage({ to: run.chatId, messages })
+        await addHistory(machine.channelId, run.chatId, {
+          message: `[你(${channelData.name})的巨集通知] ${message}`,
+          userId: "ai",
+          createdAt: getTime(),
+        })
+        count++
+      } catch (error) {
+        console.log(`notify macro run ${run.id} error:`, error)
+      }
+    }
+  }
+  return count
+}
 
 /**
  * 重複排程的下次執行時間；錯過多次（例如服務停擺）時直接跳到下一個未來的時間

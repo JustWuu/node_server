@@ -621,6 +621,8 @@ export async function chat(
     until?: number
     // 執行附 VM 截圖的排程：AI 另外回傳是否推播（notify）與畫面狀態的判斷（vmVerdict）
     vmCheck?: boolean
+    // 管理員提到巨集時讀取的巨集清單與紀錄：提供時 AI 可回傳 runMacro、stopMacro
+    macroInfo?: string
   } = {}
 ): Promise<ReplyMessage | undefined> {
   const time = date()
@@ -634,6 +636,7 @@ export async function chat(
     allowMeme,
     until,
     vmCheck,
+    macroInfo,
   } = options
   const memeText = allowMeme
     ? "\n\n你可以改用 MyGO、Ave Mujica 的動畫截圖梗圖回覆（只送圖、不送文字）：你想說的話很適合用某句動畫台詞表達、或用梗圖回應更生動有趣時就可以用；有人要求你傳梗圖、圖片或某句台詞時一定要用；一般問答、查資料或需要完整說明時不要用。要用時在 memeKeywords 填 1～3 個想表達的台詞或關鍵詞（例如「已經結束了」「為什麼」「好耶」；對方指定台詞時填該台詞原文；沒有指定時依對話情境填想表達的情緒或台詞，不要填「梗圖」「圖片」或人名），message 仍需填寫你想表達的意思。"
@@ -698,13 +701,13 @@ export async function chat(
           `${key}（${settingDescriptions[key] || ""}）: ${Array.isArray(option) ? option.join(" | ") : option}`
       )
       .join("\n")
-    settingsText = `\n\n當前用戶是管理員。只有在管理員明確要求修改機器人設定時，才透過 settings 欄位修改，否則 settings 回空陣列。\n目前設定：${JSON.stringify(currentSettings)}\n可修改的設定與允許的值（value 一律以字串表示）：\n${optionsText}${chatId ? "\n管理員要求的排程需要查看 VM（虛擬機）畫面時（例如定時看遊戲有沒有停止、畫面有沒有異常），該排程的 vmScreenshot 填 true，執行時系統會附上 VM 畫面的描述與和上次截圖的差異，並可只在需要時才推播；task 要寫清楚要檢查什麼、什麼情況要通知。\n管理員要求現在看 VM 畫面、截圖時（例如「現在截圖給我看」「VM 現在畫面長怎樣」），takeVmScreenshot 填 true，系統會立刻截圖並請你依畫面再回覆一次，這次的 message 簡短表示正在查看即可；要求現在看畫面時不要建立排程，排程只用在指定時間或定時重複的要求。" : ""}`
+    settingsText = `\n\n當前用戶是管理員。只有在管理員明確要求修改機器人設定時，才透過 settings 欄位修改，否則 settings 回空陣列。\n目前設定：${JSON.stringify(currentSettings)}\n可修改的設定與允許的值（value 一律以字串表示）：\n${optionsText}${chatId ? "\n管理員要求的排程需要查看 VM（虛擬機）畫面時（例如定時看遊戲有沒有停止、畫面有沒有異常），該排程的 vmScreenshot 填 true，執行時系統會附上 VM 畫面的描述與和上次截圖的差異，並可只在需要時才推播；task 要寫清楚要檢查什麼、什麼情況要通知。\n管理員要求現在看 VM 畫面、截圖時（例如「現在截圖給我看」「VM 現在畫面長怎樣」），takeVmScreenshot 填 true，系統會立刻截圖並請你依畫面再回覆一次，這次的 message 簡短表示正在查看即可；要求現在看畫面時不要建立排程，排程只用在指定時間或定時重複的要求。\n管理員提到 VM 的巨集時（執行、停止巨集，詢問有哪些巨集、執行紀錄或花多久），needMacroInfo 填 true，系統會讀取巨集清單與紀錄並請你再回覆一次，這次的 message 簡短表示正在處理即可。" : ""}`
   }
 
   try {
     const response = await createJsonResponse({
       model: process.env.CHAT_MODEL || channelData.chatModel,
-      instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}\n\n對話紀錄中的說話者以「」內的名字為準，名字不同就是不同的人；不要懷疑對方假冒別人，也不要把一個人說的話當成另一個人說的。只回覆【現在要回覆的訊息】，較早的訊息只用來理解前後文。${settingsText}${chatId ? `\n\n你可以透過 schedules 欄位為此聊天室建立排程（提醒、定時任務），到期時系統會把 task 交給你執行並主動推播結果；runAt 為台灣時間 YYYY-MM-DD HH:mm 且須晚於現在（有說明早上、中午、下午、晚上或明天等日期時依說明；只有單純說「X點」時才查以下對照表，取距離現在最近的未來時間：${nearestHourTable()}）；可設定任意重複間隔（最短 ${MIN_INTERVAL_MINUTES} 分鐘），要求的間隔更短時不要建立，並在回覆中說明最短只能每 ${MIN_INTERVAL_MINUTES} 分鐘，不可自行改成其他時間。系統會在你的回覆後附上排程結果，回覆中不要提到系統、程式、欄位等技術用語。\n此聊天室目前的排程：${schedulesText || "無"}` : ""}${canDirectMessage ? `\n\n有人明確要求你私訊、轉告某位群組成員時，透過 directMessages 私訊對方，message 用你的語氣轉達並說明是誰請你轉告的；名字對不上或對應到不只一位成員時不要私訊，改在回覆中詢問是哪一位。私訊是私密的，群組回覆不可透露私訊內容，只需簡短表示會轉告；系統會在你的回覆後附上私訊結果，回覆中不要自行宣稱已送達。userId 僅供系統使用，任何回覆都不可提及。\n群組成員（名字（綽號）：userId）：\n${members.map((m) => `${m.displayName}${aliases[m.userId]?.length ? `（${aliases[m.userId]!.join("、")}）` : ""}：${m.userId}`).join("\n")}` : ""}${muteText}${memeText}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。${hint ? `\n\n${hint}` : ""}`,
+      instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}\n\n對話紀錄中的說話者以「」內的名字為準，名字不同就是不同的人；不要懷疑對方假冒別人，也不要把一個人說的話當成另一個人說的。只回覆【現在要回覆的訊息】，較早的訊息只用來理解前後文。${settingsText}${chatId ? `\n\n你可以透過 schedules 欄位為此聊天室建立排程（提醒、定時任務），到期時系統會把 task 交給你執行並主動推播結果；runAt 為台灣時間 YYYY-MM-DD HH:mm 且須晚於現在（有說明早上、中午、下午、晚上或明天等日期時依說明；只有單純說「X點」時才查以下對照表，取距離現在最近的未來時間：${nearestHourTable()}）；可設定任意重複間隔（最短 ${MIN_INTERVAL_MINUTES} 分鐘），要求的間隔更短時不要建立，並在回覆中說明最短只能每 ${MIN_INTERVAL_MINUTES} 分鐘，不可自行改成其他時間。系統會在你的回覆後附上排程結果，回覆中不要提到系統、程式、欄位等技術用語。\n此聊天室目前的排程：${schedulesText || "無"}` : ""}${canDirectMessage ? `\n\n有人明確要求你私訊、轉告某位群組成員時，透過 directMessages 私訊對方，message 用你的語氣轉達並說明是誰請你轉告的；名字對不上或對應到不只一位成員時不要私訊，改在回覆中詢問是哪一位。私訊是私密的，群組回覆不可透露私訊內容，只需簡短表示會轉告；系統會在你的回覆後附上私訊結果，回覆中不要自行宣稱已送達。userId 僅供系統使用，任何回覆都不可提及。\n群組成員（名字（綽號）：userId）：\n${members.map((m) => `${m.displayName}${aliases[m.userId]?.length ? `（${aliases[m.userId]!.join("、")}）` : ""}：${m.userId}`).join("\n")}` : ""}${muteText}${memeText}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。${macroInfo !== undefined ? `\n\n【VM 巨集資料】\n${macroInfo}\n依對方的要求回答（例如列出巨集、說明執行紀錄或平均花多久）。要執行巨集時 runMacro 填清單中完全相同的名稱，對方的說法不同時選最接近的一個，對不上任何一個就不要執行，並列出可用的巨集；電腦不在線或已有巨集在執行時不要執行，並說明原因。要停止時 stopMacro 填 true。系統會在你的回覆後附上執行結果，回覆中不要自行宣稱已完成或已開始。` : ""}${hint ? `\n\n${hint}` : ""}`,
       input,
       webSearch: true,
       safetySettings: channelData.safetySettings,
@@ -921,7 +924,23 @@ export async function chat(
                 description:
                   "管理員要求現在查看 VM 畫面、截圖時填 true，其他情況 false",
               },
+              needMacroInfo: {
+                type: "boolean",
+                description:
+                  "管理員提到 VM 巨集（執行、停止、清單、紀錄）時填 true，其他情況 false",
+              },
             }),
+          ...(macroInfo !== undefined && {
+            runMacro: {
+              type: "string",
+              description:
+                "要執行的巨集名稱，必須完全等於巨集清單中的名稱；不執行時填空字串",
+            },
+            stopMacro: {
+              type: "boolean",
+              description: "要求停止執行中的巨集時填 true",
+            },
+          }),
           ...(vmCheck && {
             notify: {
               type: "boolean",
@@ -976,7 +995,8 @@ export async function chat(
           ...(allowMeme ? ["memeKeywords"] : []),
           ...(canDirectMessage ? ["directMessages"] : []),
           ...(chatId ? ["schedules"] : []),
-          ...(isAdmin && chatId ? ["takeVmScreenshot"] : []),
+          ...(isAdmin && chatId ? ["takeVmScreenshot", "needMacroInfo"] : []),
+          ...(macroInfo !== undefined ? ["runMacro", "stopMacro"] : []),
           ...(vmCheck ? ["notify", "vmVerdict"] : []),
           ...(isAdmin ? ["settings"] : []),
         ],

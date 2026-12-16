@@ -1,5 +1,8 @@
 import Router, { Application, Request, Response } from "express"
-import { runDueSchedules } from "@/controllers/schedule.js"
+import {
+  notifyFinishedMacros,
+  runDueSchedules,
+} from "@/controllers/schedule.js"
 
 const scheduleRouter: Application = Router()
 
@@ -16,7 +19,12 @@ scheduleRouter.post(
     console.log(
       `schedule run：到期 ${result.total} 筆，失敗 ${result.failed} 筆`
     )
-    return res.status(200).json({ status: "success", ...result })
+    // 巨集完成通知失敗不影響排程結果
+    const macroNotified = await notifyFinishedMacros().catch((error) => {
+      console.log("notifyFinishedMacros error:", error)
+      return 0
+    })
+    return res.status(200).json({ status: "success", ...result, macroNotified })
   }
 )
 

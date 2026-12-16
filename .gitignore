@@ -132,3 +132,5 @@ dist
 dist-agent
 # VM 監看小程式以 DPAPI 加密保存的帳密（pnpm agent 執行時）
 agent/credentials.dat
+# VM 巨集（以 pnpm agent 執行時由 record.ahk 錄製）
+agent/macros

@@ -35,7 +35,13 @@ import {
   transcribeAudio,
 } from "@/utils/useAi.js"
 import { time as getTime } from "@/utils/useTime.js"
-import { captureScreenshot, handleMachineCommand } from "./machine.js"
+import {
+  captureScreenshot,
+  getMacroInfo,
+  handleMachineCommand,
+  runMacro,
+  stopMacro,
+} from "./machine.js"
 
 export const getClientConfig = (channelId: string): ClientConfig => ({
   channelAccessToken: process.env[`CHANNEL_${channelId}_ACCESS_TOKEN`] || "",
@@ -558,7 +564,8 @@ const handleEvent = async (
     // 查詢綁定電腦的 VM 狀態、截圖，由程式判斷指令，不經 AI
     const machineReply = await handleMachineCommand(
       channelId,
-      event.message.text
+      event.message.text,
+      getChatId(event.source) || ""
     )
     if (machineReply?.imageUrl) {
       // 截圖：以圖片訊息送出（meme 類型即送出網址的圖片），說明文字另送一則
@@ -783,13 +790,33 @@ const handleEvent = async (
         chatCompletion.directMessages
       )
     : []
-  // 管理員要求看 VM 畫面：截圖後請 AI 依畫面（或失敗原因）重新回覆，截圖接在回覆後
+  const isAdminUser = source?.userId === process.env.ADMIN_UID
   let vmImageUrl: string | undefined
   let vmNote = ""
-  if (
-    chatCompletion.takeVmScreenshot &&
-    source?.userId === process.env.ADMIN_UID
-  ) {
+  if (chatCompletion.needMacroInfo && isAdminUser) {
+    // 管理員提到巨集：讀取巨集清單與紀錄後請 AI 再回覆一次，只有這次能執行或停止巨集（AI 已看到真實的清單）
+    const followUp = await chat(
+      channelData,
+      `${displayName !== "" ? `我是「${displayName}」，` : ""}${text}`,
+      "",
+      "",
+      {
+        historyChatId: chatId,
+        until: event.timestamp,
+        macroInfo: await getMacroInfo(channelId),
+      }
+    )
+    if (followUp) {
+      chatCompletion.message = followUp.message
+      chatCompletion.mood = followUp.mood
+      if (followUp.stopMacro) {
+        vmNote = await stopMacro(channelId)
+      } else if (followUp.runMacro) {
+        vmNote = await runMacro(channelId, followUp.runMacro, chatId)
+      }
+    }
+  } else if (chatCompletion.takeVmScreenshot && isAdminUser) {
+    // 管理員要求看 VM 畫面：截圖後請 AI 依畫面（或失敗原因）重新回覆，截圖接在回覆後
     const shot = await captureScreenshot(channelId)
     let vmHint: string
     if (shot.ok) {

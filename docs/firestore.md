@@ -143,6 +143,7 @@ machineId 為該 VM 的 Firebase Auth 帳號 uid，每台 VM 使用不同帳號�
 | channelId | 綁定的 LINE bot，每個 bot 只綁定一台電腦，綁定新電腦時解除舊的；未綁定時沒有此欄位 |
 | pairCode / pairCodeAt | 尚未綁定時小程式產生的 6 位數配對碼與產生時間，10 分鐘內有效，綁定後刪除 |
 | lastSeenAt | 小程式最後上線時間，每分鐘更新；關閉視窗或 Ctrl+C 時設為 0。bot 下指令前檢查：為 0 回報「小程式已關閉」，超過 3 分鐘回報沒有回應，都不下指令 |
+| macros | VM 的 `macros` 資料夾中的巨集名稱（`.ahk` 檔名），啟動時與每次心跳更新 |
 
 管理員（`ADMIN_UID`）在 LINE 傳「綁定電腦 配對碼」綁定；指令由程式判斷，不經 AI。
 
@@ -151,7 +152,8 @@ machineId 為該 VM 的 Firebase Auth 帳號 uid，每台 VM 使用不同帳號�
 | 欄位 | 說明 |
 | --- | --- |
 | id | 與文件 ID 相同 |
-| action | `status` 回報在線、`screenshot` 擷取螢幕畫面 |
+| action | `status` 回報在線、`screenshot` 擷取螢幕畫面、`runMacro` 執行巨集、`stopMacro` 停止執行中的巨集 |
+| macroName / chatId | `runMacro`：巨集名稱與要求執行的聊天室（完成通知的推播對象） |
 | status | `pending` → `running` → `done`／`failed` |
 | result | 執行結果或失敗原因；`screenshot` 為電腦名稱 |
 | imagePath / signature | `screenshot`：截圖在 Storage 的路徑（`screenshots/{machineId}/{id}.jpg`，JPEG，寬度最大 1280）與 32x18 灰階值（base64） |
@@ -159,7 +161,26 @@ machineId 為該 VM 的 Firebase Auth 帳號 uid，每台 VM 使用不同帳號�
 
 管理員用一般對話要求看 VM 畫面（例如「現在截圖給我看」）時，AI 回傳 `takeVmScreenshot`，程式截圖後把畫面描述交給 AI 重新回覆（不帶 userId、chatId，不重複處理排程、設定），截圖附在回覆後。
 
-管理員傳「VM 狀態」、「VM 截圖」、以一般對話要求截圖，或附 VM 截圖的排程執行時寫入，bot 最多等 20 秒的結果（VM 卡死等情況回報沒有回應；回覆 token 失效時改用推播）。小程式只執行建立 15 秒內的指令（VM 關機時累積的指令不會補執行），依序執行，只做上述兩個動作。
+管理員傳「VM 狀態」、「VM 截圖」、「VM 執行 巨集名稱」、「VM 停止」、以一般對話要求截圖或執行巨集，或附 VM 截圖的排程執行時寫入，bot 最多等 20 秒的結果（VM 卡死等情況回報沒有回應；回覆 token 失效時改用推播）。小程式只執行建立 15 秒內的指令（VM 關機時累積的指令不會補執行），依序執行，只做上述四個動作；巨集啟動後即回報，執行期間仍可接收停止、截圖等指令。
+
+## machines/{machineId}/macroRuns/{id}
+
+巨集的執行紀錄，id 與 `runMacro` 指令相同，由小程式寫入。
+
+| 欄位 | 說明 |
+| --- | --- |
+| id / name / chatId | 與指令相同 |
+| status | `running` → `done` 完成、`stopped` 被停止（LINE 或 VM 內按 F10）、`failed` 失敗、`interrupted` 小程式關閉時仍在執行（下次啟動時標記） |
+| startedAt / finishedAt / durationMs | 開始、結束時間與耗時（毫秒） |
+| error | 失敗原因（player.ahk 輸出的訊息或結束代碼） |
+| imagePath | 結束時的截圖（Storage），截圖失敗時沒有此欄位 |
+| notified | bot 是否已推播完成通知 |
+
+巨集是 VM 的 `macros` 資料夾中由 `record.ahk`（AutoHotkey v2）錄製的腳本：以遊戲視窗客戶區座標記錄約每 10 毫秒的滑鼠軌跡、點擊、滾輪、按鍵（掃描碼）與間隔，寫成巨集檔中 `;@` 開頭的註解行，`player.ahk` 讀取後照原本的軌跡與節奏重現（不瞬移）；播放前切到錄製時的遊戲視窗，找不到或視窗大小不同時失敗，VM 內按 F10 緊急停止。小程式以 VM 安裝的 AutoHotkey v2（`Program Files` 或使用者的 `Programs` 下）執行，同時只執行一個；停止時先正常關閉讓 player.ahk 放開按住的按鍵，3 秒後仍未結束才強制結束；小程式關閉時一併結束巨集。
+
+Cloud Scheduler 每 5 分鐘呼叫 `POST /schedule/run` 時，bot 一併推播已結束、`notified` 為 false 的紀錄（附截圖）到 chatId 並寫入 history，所以完成通知最多延遲 5 分鐘。紀錄由不受信任的 VM 寫入，bot 只推播有對應 `runMacro` 指令（名稱、聊天室相符）的紀錄，避免被偽造推播到其他聊天室。
+
+管理員以一般對話提到巨集時，AI 回傳 `needMacroInfo`，程式讀取在線狀態、巨集清單與各巨集的統計（執行次數、完成次數、平均耗時、最近一次），交給 AI 重新回覆（不帶 userId、chatId）；只有這次的 AI 可回傳 `runMacro`、`stopMacro`。平常聊天不讀取巨集資料。「VM 巨集」指令不經 AI 直接回覆同樣的資料。
 
 Firestore 規則（`BOT_UID` 換成 `FB_BOT_EMAIL` 帳號的 uid）：
 
@@ -169,14 +190,23 @@ match /machines/{machineId} {
   allow get: if request.auth.uid == machineId;
   allow create: if request.auth.uid == machineId
     && request.resource.data.machineId == machineId
-    && request.resource.data.keys().hasOnly(['machineId', 'name', 'lastSeenAt', 'pairCode', 'pairCodeAt']);
+    && request.resource.data.keys().hasOnly(['machineId', 'name', 'lastSeenAt', 'macros', 'pairCode', 'pairCodeAt']);
   allow update: if request.auth.uid == machineId
-    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'lastSeenAt', 'pairCode', 'pairCodeAt']);
+    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'lastSeenAt', 'macros', 'pairCode', 'pairCodeAt']);
   match /commands/{commandId} {
     allow read, write: if request.auth.uid == 'BOT_UID';
     allow read: if request.auth.uid == machineId;
     allow update: if request.auth.uid == machineId
       && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'result', 'imagePath', 'signature', 'finishedAt']);
+  }
+  match /macroRuns/{runId} {
+    allow read, write: if request.auth.uid == 'BOT_UID';
+    allow read: if request.auth.uid == machineId;
+    allow create: if request.auth.uid == machineId
+      && request.resource.data.status == 'running'
+      && request.resource.data.notified == false;
+    allow update: if request.auth.uid == machineId
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'finishedAt', 'durationMs', 'error', 'imagePath']);
   }
 }
 ```

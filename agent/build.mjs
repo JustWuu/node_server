@@ -1,5 +1,5 @@
 // 將 VM 監看小程式打包成 exe（Node.js Single Executable Applications）：pnpm agent:build
-// 產出 dist-agent/vm-agent.exe、vm-helper.exe，以及包含兩者的 vm-agent.zip（放進 VM 解壓縮後執行 vm-agent.exe）
+// 產出 dist-agent/vm-agent.zip（vm-agent.exe、vm-helper.exe、巨集的 record.ahk、player.ahk），放進 VM 解壓縮後執行 vm-agent.exe
 // Firebase 專案設定從專案的 .env 讀取並寫入 exe（與前端網頁相同，屬公開資訊）；帳號密碼不寫入，第一次執行時輸入
 import { execFileSync } from "child_process"
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "fs"
@@ -82,17 +82,11 @@ run("npx", [
   "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2",
 ])
 
-// 5. 壓縮成 zip，方便放進 VM
+// 5. 壓縮成 zip，方便放進 VM；巨集的錄製工具與播放器放在 exe 旁，錄製的巨集存在旁邊的 macros 資料夾
+copyFileSync("agent/record.ahk", `${out}/record.ahk`)
+copyFileSync("agent/player.ahk", `${out}/player.ahk`)
+const files = ["vm-agent.exe", "vm-helper.exe", "record.ahk", "player.ahk"]
 rmSync(`${out}/vm-agent.zip`, { force: true })
-run("tar", [
-  "-a",
-  "-c",
-  "-f",
-  `${out}/vm-agent.zip`,
-  "-C",
-  out,
-  "vm-agent.exe",
-  "vm-helper.exe",
-])
+run("tar", ["-a", "-c", "-f", `${out}/vm-agent.zip`, "-C", out, ...files])
 
-console.log(`完成：${out}/vm-agent.zip（內含 vm-agent.exe、vm-helper.exe）`)
+console.log(`完成：${out}/vm-agent.zip（內含 ${files.join("、")}）`)

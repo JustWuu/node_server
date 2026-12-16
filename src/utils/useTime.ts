@@ -50,3 +50,15 @@ export function formatLocalTime(
 ): string {
   return dayjs(ms).tz(process.env.TIME_ZONE!).format(format)
 }
+/**
+ * 將毫秒轉成「1 小時 2 分 3 秒」，省略前面為 0 的單位
+ */
+export function formatDuration(ms: number): string {
+  const seconds = Math.round(ms / 1000)
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  const s = seconds % 60
+  if (h) return `${h} 小時 ${m} 分 ${s} 秒`
+  if (m) return `${m} 分 ${s} 秒`
+  return `${s} 秒`
+}
