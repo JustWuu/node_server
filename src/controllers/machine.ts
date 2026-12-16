@@ -18,8 +18,11 @@ const ACTIONS: Record<string, MachineAction> = {
 
 // 小程式啟動時產生配對碼，超過時間需重新啟動取得新的
 const PAIR_CODE_TTL_MS = 10 * 60 * 1000
-// 等待電腦回報結果的時間；小程式只執行 30 秒內的指令，逾時未接收的不會再執行
-const COMMAND_TIMEOUT_MS = 40_000
+// 等待電腦回報結果的時間（正常截圖只需幾秒）；小程式只執行 15 秒內的指令，逾時未接收的不會再執行
+// 加上前後兩次 AI 呼叫仍需在 LINE 回覆 token 失效（約 1 分鐘）前完成
+const COMMAND_TIMEOUT_MS = 20_000
+// 小程式每分鐘更新 lastSeenAt，超過此時間視為離線，不下指令直接回報；正常關閉時 lastSeenAt 設為 0
+const OFFLINE_AFTER_MS = 3 * 60 * 1000
 
 /**
  * 以配對碼將電腦綁定到此 bot，原本綁定的電腦解除
@@ -54,6 +57,9 @@ const pairMachine = async (channelId: string, code: string) => {
   return `已綁定電腦「${machine.name}」`
 }
 
+const noResponse = (machine: Machine) =>
+  `電腦「${machine.name}」沒有回應（最後上線：${formatLocalTime(machine.lastSeenAt)}），請確認電腦開著且小程式正在執行`
+
 /**
  * 寫入指令並等待綁定的電腦完成，失敗時回傳原因
  */
@@ -81,6 +87,15 @@ const sendCommand = async (
       message: "尚未綁定電腦，請在電腦上啟動小程式，再傳「綁定電腦 配對碼」",
     }
   }
+  if (!machine.lastSeenAt) {
+    return {
+      ok: false,
+      message: `電腦「${machine.name}」的小程式已關閉，請在電腦上重新執行`,
+    }
+  }
+  if (Date.now() - machine.lastSeenAt > OFFLINE_AFTER_MS) {
+    return { ok: false, message: noResponse(machine) }
+  }
 
   const col = `machines/${machine.machineId}/commands`
   const command: MachineCommand = {
@@ -107,10 +122,7 @@ const sendCommand = async (
       message: `電腦「${machine.name}」已開始執行，但 ${COMMAND_TIMEOUT_MS / 1000} 秒內沒有完成`,
     }
   }
-  return {
-    ok: false,
-    message: `電腦「${machine.name}」沒有回應（最後上線：${formatLocalTime(machine.lastSeenAt)}），請確認電腦開著且小程式正在執行`,
-  }
+  return { ok: false, message: noResponse(machine) }
 }
 
 /**

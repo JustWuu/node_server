@@ -698,7 +698,7 @@ export async function chat(
           `${key}（${settingDescriptions[key] || ""}）: ${Array.isArray(option) ? option.join(" | ") : option}`
       )
       .join("\n")
-    settingsText = `\n\n當前用戶是管理員。只有在管理員明確要求修改機器人設定時，才透過 settings 欄位修改，否則 settings 回空陣列。\n目前設定：${JSON.stringify(currentSettings)}\n可修改的設定與允許的值（value 一律以字串表示）：\n${optionsText}${chatId ? "\n管理員要求的排程需要查看 VM（虛擬機）畫面時（例如定時看遊戲有沒有停止、畫面有沒有異常），該排程的 vmScreenshot 填 true，執行時系統會附上 VM 畫面的描述與和上次截圖的差異，並可只在需要時才推播；task 要寫清楚要檢查什麼、什麼情況要通知。\n管理員要求現在看 VM 畫面、截圖時（例如「現在截圖給我看」「VM 現在畫面長怎樣」），takeVmScreenshot 填 true，系統會截圖並請你依畫面再回覆一次，這次的 message 簡短表示正在查看即可。" : ""}`
+    settingsText = `\n\n當前用戶是管理員。只有在管理員明確要求修改機器人設定時，才透過 settings 欄位修改，否則 settings 回空陣列。\n目前設定：${JSON.stringify(currentSettings)}\n可修改的設定與允許的值（value 一律以字串表示）：\n${optionsText}${chatId ? "\n管理員要求的排程需要查看 VM（虛擬機）畫面時（例如定時看遊戲有沒有停止、畫面有沒有異常），該排程的 vmScreenshot 填 true，執行時系統會附上 VM 畫面的描述與和上次截圖的差異，並可只在需要時才推播；task 要寫清楚要檢查什麼、什麼情況要通知。\n管理員要求現在看 VM 畫面、截圖時（例如「現在截圖給我看」「VM 現在畫面長怎樣」），takeVmScreenshot 填 true，系統會立刻截圖並請你依畫面再回覆一次，這次的 message 簡短表示正在查看即可；要求現在看畫面時不要建立排程，排程只用在指定時間或定時重複的要求。" : ""}`
   }
 
   try {

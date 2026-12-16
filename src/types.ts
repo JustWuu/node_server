@@ -163,6 +163,7 @@ export interface Machine {
   // 尚未綁定時的配對碼與產生時間（毫秒）
   pairCode?: string
   pairCodeAt?: number
+  // 小程式最後上線時間，每分鐘更新；正常關閉時設為 0
   lastSeenAt: number
 }
 

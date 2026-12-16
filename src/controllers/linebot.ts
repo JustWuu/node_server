@@ -342,6 +342,8 @@ export interface ReplyOptions {
   mood?: Mood
   // 接在主訊息與附註後的圖片網址（例如 VM 截圖）
   imageUrl?: string
+  // 回覆 token 失效時改推播給此聊天室（僅 reply 使用）
+  pushTo?: string
 }
 
 const MOOD_LABELS: Record<Exclude<Mood, "normal">, string> = {
@@ -470,10 +472,20 @@ const reply = async (
   const client = new messagingApi.MessagingApiClient(
     getClientConfig(channelData.channelId)
   )
-  return client.replyMessage({
-    replyToken: replyToken,
-    messages: await buildMessages(channelData, message, type, options),
-  })
+  const messages = await buildMessages(channelData, message, type, options)
+  try {
+    return await client.replyMessage({ replyToken, messages })
+  } catch (error) {
+    // 處理太久（例如等待 VM 截圖）使回覆 token 失效時，改用推播送出
+    if (
+      options.pushTo &&
+      error instanceof HTTPFetchError &&
+      error.body.includes("Invalid reply token")
+    ) {
+      return client.pushMessage({ to: options.pushTo, messages })
+    }
+    throw error
+  }
 }
 
 /**
@@ -771,7 +783,7 @@ const handleEvent = async (
         chatCompletion.directMessages
       )
     : []
-  // 管理員要求看 VM 畫面：截圖後請 AI 依畫面重新回覆，截圖接在回覆後
+  // 管理員要求看 VM 畫面：截圖後請 AI 依畫面（或失敗原因）重新回覆，截圖接在回覆後
   let vmImageUrl: string | undefined
   let vmNote = ""
   if (
@@ -779,27 +791,26 @@ const handleEvent = async (
     source?.userId === process.env.ADMIN_UID
   ) {
     const shot = await captureScreenshot(channelId)
+    let vmHint: string
     if (shot.ok) {
       vmImageUrl = shot.url
       const description = await describeImage(shot.data, "image/jpeg")
-      // 不帶 userId、chatId：只重寫這次的回覆，不重複處理排程、設定、用戶分析
-      const followUp = await chat(
-        channelData,
-        `${displayName !== "" ? `我是「${displayName}」，` : ""}${text}`,
-        "",
-        "",
-        {
-          historyChatId: chatId,
-          until: event.timestamp,
-          hint: `你剛擷取了 VM「${shot.name}」目前的畫面，畫面描述：\n${description || "無法取得"}\n請依對方的要求，用你的語氣說明畫面內容（截圖會附在你的回覆後）；memories 回空陣列。`,
-        }
-      )
-      if (followUp) {
-        chatCompletion.message = followUp.message
-        chatCompletion.mood = followUp.mood
-      }
+      vmHint = `你剛擷取了 VM「${shot.name}」目前的畫面，畫面描述：\n${description || "無法取得"}\n請依對方的要求，用你的語氣說明畫面內容（截圖會附在你的回覆後）；memories 回空陣列。`
     } else {
       vmNote = `🖥️ ${shot.message}`
+      vmHint = `你試著擷取 VM 畫面但失敗了，原因：${shot.message}\n請用你的語氣告訴對方沒辦法看到畫面與原因（系統會在你的回覆後附上原因）；memories 回空陣列。`
+    }
+    // 不帶 userId、chatId：只重寫這次的回覆，不重複處理排程、設定、用戶分析
+    const followUp = await chat(
+      channelData,
+      `${displayName !== "" ? `我是「${displayName}」，` : ""}${text}`,
+      "",
+      "",
+      { historyChatId: chatId, until: event.timestamp, hint: vmHint }
+    )
+    if (followUp) {
+      chatCompletion.message = followUp.message
+      chatCompletion.mood = followUp.mood
     }
   }
   const notes = [...(chatCompletion.systemNotes || []), ...dmNotes, vmNote]
@@ -841,6 +852,7 @@ const handleEvent = async (
     sing: singRequested,
     mood: chatCompletion.mood,
     imageUrl: vmImageUrl,
+    pushTo: chatId,
   }
 
   // 明確要求時一定用語音；回覆含網址時改用文字，語音唸不出可點的連結
@@ -859,6 +871,7 @@ const handleEvent = async (
       quickReplies: options.quickReplies,
       notes,
       mood: options.mood,
+      pushTo: options.pushTo,
     })
   } else if (replyType == "text") {
     return reply(

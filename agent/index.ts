@@ -36,9 +36,10 @@ const helperPath = packaged
 // 以目前 Windows 使用者的 DPAPI 加密，複製到其他電腦或使用者無法解密
 const credentialsPath = join(baseDir, "credentials.dat")
 
-// 超過時間才收到的指令不執行（電腦關機或小程式沒開時累積的指令），需小於 bot 等待結果的 40 秒
-const STALE_MS = 30_000
-const HEARTBEAT_MS = 5 * 60 * 1000
+// 超過時間才收到的指令不執行（電腦關機或小程式沒開時累積的指令），需小於 bot 等待結果的 20 秒
+const STALE_MS = 15_000
+// bot 超過 3 分鐘沒收到心跳就視為離線，不再下指令
+const HEARTBEAT_MS = 60 * 1000
 const HELPER_TIMEOUT_MS = 60_000
 
 const app = initializeApp({
@@ -204,6 +205,17 @@ const main = async () => {
       console.log("heartbeat error:", error)
     )
   }, HEARTBEAT_MS)
+
+  // 關閉視窗（SIGHUP，Windows 約 10 秒後強制結束）或 Ctrl+C 時標記離線，bot 不必等待逾時
+  // VM 當機、斷電或強制結束時收不到，由 bot 以心跳逾時判斷
+  const markOffline = () => {
+    console.log("關閉中…")
+    const done = () => process.exit(0)
+    updateDoc(machineRef, { lastSeenAt: 0 }).then(done, done)
+    setTimeout(done, 5000)
+  }
+  process.once("SIGHUP", markOffline)
+  process.once("SIGINT", markOffline)
 
   /**
    * 執行一筆指令並回報結果
