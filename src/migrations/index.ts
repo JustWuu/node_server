@@ -8,6 +8,7 @@ import {
   deleteCollection,
 } from "@/utils/useFirebase.js"
 import { time as getTime } from "@/utils/useTime.js"
+import { defaultWebConfig } from "@/controllers/web.js"
 
 /**
  * 一次性資料遷移，依序執行，執行過的會記錄在 migrations/{id}，不會重複執行
@@ -74,6 +75,31 @@ const migrations: Array<{ id: string; run: () => Promise<void> }> = [
         await updateDocument("linebot", channel.channelId, { voice: "Zephyr" })
         console.log(
           `migration 002: linebot/${channel.channelId} voice ${channel.voice} → Zephyr`
+        )
+      }
+    },
+  },
+  {
+    // 網頁（Live2D）上線，替尚未有 web 設定的 bot 補上預設值
+    id: "003-add-web-config",
+    run: async () => {
+      const channels = await getCollection("linebot")
+      for (const channel of channels) {
+        if (channel.web) continue
+        const web = defaultWebConfig()
+        await addDocument(`linebot/${channel.channelId}/systemLogs`, {
+          key: "migration:003",
+          before: null,
+          after: { web },
+          reason: "新增網頁設定",
+          userId: "system",
+          displayName: "",
+          message: "",
+          createdAt: getTime(),
+        })
+        await updateDocument("linebot", channel.channelId, { web })
+        console.log(
+          `migration 003: linebot/${channel.channelId} web.code ${web.code}`
         )
       }
     },

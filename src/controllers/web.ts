@@ -1,11 +1,23 @@
-import { ChannelData } from "@/types.js"
+import { ChannelData, WebConfig } from "@/types.js"
 import { chat } from "@/utils/useAi.js"
 import { addDocument, queryCollection } from "@/utils/useFirebase.js"
 import { addHistory } from "@/utils/useHistory.js"
+import { generateRandomString } from "@/utils/useRandom.js"
 import { time as getTime } from "@/utils/useTime.js"
 
 // 每個 bot 只有一個網頁聊天室，AI 上下文存在 chats/web/history
 const WEB_CHAT_ID = "web"
+
+/**
+ * 新 bot 的網頁設定：自動產生網址代碼，liffId、模型等由管理員之後在 Firestore 填寫
+ */
+export const defaultWebConfig = (): WebConfig => ({
+  code: generateRandomString(8),
+  liffId: "",
+  model: "",
+  motions: {},
+  expressions: {},
+})
 
 export interface LineProfile {
   userId: string

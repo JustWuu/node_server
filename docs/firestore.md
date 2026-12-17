@@ -35,7 +35,7 @@ machines/{machineId}         執行小程式（agent/）的電腦
 | dallSize | string | |
 | dallQuality | `standard` \| `hd` | |
 | safetySettings | map | 僅 Gemini，`{ harassment, hate_speech, sexually_explicit, dangerous_content }`，未設定的類別用 Gemini 預設 |
-| web | map | 選填，網頁（Live2D）設定，沒有時不開放網頁：`{ code, liffId, model, motions, expressions }`，見 `WebConfig` |
+| web | map | 網頁（Live2D）設定，見 `WebConfig`：`{ code, liffId, model, motions, expressions }`。建立 bot 時自動產生（code 為隨機 8 碼，其餘留空待填）；沒有時不開放網頁 |
 
 第一次收到訊息時由 `eventHandler` 以預設值建立。管理員可透過 AI 修改（見 `settingOptions`），每次修改寫一筆 systemLogs。
 

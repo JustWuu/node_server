@@ -42,6 +42,7 @@ import {
   runMacro,
   stopMacro,
 } from "./machine.js"
+import { defaultWebConfig } from "./web.js"
 
 export const getClientConfig = (channelId: string): ClientConfig => ({
   channelAccessToken: process.env[`CHANNEL_${channelId}_ACCESS_TOKEN`] || "",
@@ -522,6 +523,7 @@ const handleEvent = async (
       dallModel: "dall-e-2",
       dallSize: "512x512",
       dallQuality: "standard",
+      web: defaultWebConfig(),
     }
     await setDocument("linebot", channelId, config)
     return
