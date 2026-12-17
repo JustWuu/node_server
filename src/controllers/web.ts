@@ -1,6 +1,10 @@
-import { ChannelData, WebConfig } from "@/types.js"
+import { ChannelData, ReplyMessage, WebConfig } from "@/types.js"
 import { chat } from "@/utils/useAi.js"
-import { addDocument, queryCollection } from "@/utils/useFirebase.js"
+import {
+  addDocument,
+  getLinebotMessageCollection,
+  queryCollection,
+} from "@/utils/useFirebase.js"
 import { getChatsInfo } from "@/utils/useChats.js"
 import { addHistory, readHistory } from "@/utils/useHistory.js"
 import { generateRandomString } from "@/utils/useRandom.js"
@@ -11,6 +15,12 @@ import { time as getTime } from "@/utils/useTime.js"
 const WEB_CHAT_ID = "web"
 // 管理員查看群組紀錄時讀取的筆數（找紀錄需要比平常回覆更長的範圍）
 const READ_CHAT_SIZE = 50
+// 聊天室安靜多久後 AI 主動開話題
+const IDLE_AFTER = 15 * 1000
+// AI 主動開話題連續幾次沒人回應就停，等有人發話或有人進來再開始（控制 AI 用量）
+const MAX_IDLE_STREAK = 3
+// 同一人多久內重複進入不再打招呼（重新整理、開多個分頁）
+const GREET_COOLDOWN = 10 * 60 * 1000
 
 /**
  * 新 bot 的網頁設定：自動產生網址代碼，liffId、模型等由管理員之後在 Firestore 填寫
@@ -79,10 +89,9 @@ export async function handleWebMessage(
   text: string
 ): Promise<void> {
   const { channelId } = channelData
-  const publicCol = `linebot/${channelId}/webMessages`
   const createdAt = getTime()
 
-  await addDocument(publicCol, {
+  await addDocument(`linebot/${channelId}/webMessages`, {
     role: "user",
     userId: profile.userId,
     displayName: profile.name,
@@ -146,6 +155,19 @@ export async function handleWebMessage(
       })) || reply
   }
 
+  await saveAiReply(channelData, reply)
+}
+
+/**
+ * 寫入 AI 回覆到 AI 上下文與公開紀錄
+ * proactive：AI 主動說的話（idle 冷場開話題、greet 打招呼），用來計算連續冷場次數
+ */
+async function saveAiReply(
+  channelData: ChannelData,
+  reply: ReplyMessage,
+  proactive?: "idle" | "greet"
+): Promise<void> {
+  const { channelId } = channelData
   await addHistory(channelId, WEB_CHAT_ID, {
     message: `[你(${channelData.name})的回覆] ${reply.message}`,
     userId: "ai",
@@ -153,13 +175,80 @@ export async function handleWebMessage(
   })
   // 網頁以 Live2D 配合語音為主，每則回覆都唸出來；網址唸不出來，語音中去除
   const spoken = reply.message.replace(/https?:\/\/\S+/g, "").trim()
-  await addDocument(publicCol, {
+  await addDocument(`linebot/${channelId}/webMessages`, {
     role: "ai",
     displayName: channelData.name,
     message: reply.message,
     mood: reply.mood || "normal",
     motion: reply.motion || "",
     audioUrl: (spoken && speechUrl(channelData.voice, spoken)) || "",
+    ...(proactive && { proactive }),
     createdAt: getTime(),
   })
+}
+
+// 正在產生主動發言的 bot，避免多位觀看者同時觸發而重複說話
+const proactiveLocks = new Set<string>()
+// 最近打過招呼的人（channelId:userId → 時間）
+const greetedAt = new Map<string, number>()
+
+/**
+ * AI 主動說話：登入者進入時打招呼（enter），或聊天室冷場時開話題（idle）
+ * 由開著網頁的登入者觸發，是否真的要說由這裡判斷；回傳是否有說話
+ */
+export async function handleProactive(
+  channelData: ChannelData,
+  profile: LineProfile,
+  type: "enter" | "idle"
+): Promise<boolean> {
+  const { channelId } = channelData
+  if (channelData.mod === "[Debug]" || proactiveLocks.has(channelId))
+    return false
+
+  const greetKey = `${channelId}:${profile.userId}`
+  if (type === "enter") {
+    if (Date.now() - (greetedAt.get(greetKey) || 0) < GREET_COOLDOWN)
+      return false
+  } else {
+    const recent: Array<{ createdAt: number; proactive?: string }> =
+      await getLinebotMessageCollection(
+        `linebot/${channelId}/webMessages`,
+        MAX_IDLE_STREAK
+      )
+    const lastAt = recent[0]?.createdAt || 0
+    const streak = recent.filter((doc) => doc.proactive === "idle").length
+    // 最近還有人說話、或已連續冷場開話題太多次（全是 idle）就不說
+    if (Date.now() - lastAt < IDLE_AFTER || streak >= MAX_IDLE_STREAK)
+      return false
+  }
+
+  proactiveLocks.add(channelId)
+  try {
+    if (type === "enter") greetedAt.set(greetKey, Date.now())
+    const motions = channelData.web?.motions || {}
+    const { knownUsers } = await getChatsInfo(channelId)
+    // 沒有發話者：idle 不帶任何人；greet 帶進來的人，讓 AI 參考對他的認識
+    const reply = await chat(
+      channelData,
+      type === "enter"
+        ? `（系統通知：「${profile.name}」剛進入網頁聊天室）`
+        : "（系統通知：聊天室已經安靜一陣子了）",
+      type === "enter" ? profile.userId : "",
+      type === "enter" ? profile.name : "",
+      {
+        historyChatId: WEB_CHAT_ID,
+        motions: Object.keys(motions).length ? motions : undefined,
+        knownUsers,
+        hint:
+          type === "enter"
+            ? `「${profile.name}」剛進來，用名字跟他打招呼（1～2 句）；認識他的話可以自然提到對他的了解或之前聊過的事。`
+            : "聊天室冷場了，主動說 1～2 句話：延續剛才的話題、關心大家，或開個輕鬆的新話題；不要重複自己剛說過的話。",
+      }
+    )
+    if (!reply) return false
+    await saveAiReply(channelData, reply, type === "enter" ? "greet" : "idle")
+    return true
+  } finally {
+    proactiveLocks.delete(channelId)
+  }
 }

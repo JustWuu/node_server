@@ -64,6 +64,7 @@ machines/{machineId}         執行小程式（agent/）的電腦
 | mood | ai 才有 |
 | motion | ai 才有，Live2D 要播放的動作組名稱，空字串為不播放 |
 | audioUrl | ai 才有，語音網址（`/speech` 簽章網址，內容去除網址）；未設定語音時為空字串 |
+| proactive | ai 主動說的話才有：`idle` 冷場開話題、`greet` 登入者進入時打招呼；最近 3 則都是 `idle` 時不再主動開話題 |
 | createdAt | |
 
 ## memories/{id}
