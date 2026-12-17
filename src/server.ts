@@ -7,6 +7,7 @@ import { default as linebot1661278548Router } from "./routes/linebot_1661278548.
 // 提到.ts檔卻要使用.js解尾的問題，是很長期的issues了
 import { default as speechRouter } from "@/routes/speech.js"
 import { default as scheduleRouter } from "@/routes/schedule.js"
+import { default as webRouter } from "@/routes/web.js"
 import { runMigrations } from "@/migrations/index.js"
 
 const app: Application = express()
@@ -17,6 +18,7 @@ app.use("/linebot/2000083408", linebot2000083408Router)
 app.use("/linebot/1661278548", linebot1661278548Router)
 app.use("/speech", speechRouter)
 app.use("/schedule", scheduleRouter)
+app.use("/web", webRouter)
 // 依情緒切換的頭像圖片（LINE 訊息的 sender.iconUrl）
 app.use("/avatars", express.static("public/avatars", { maxAge: "7d" }))
 

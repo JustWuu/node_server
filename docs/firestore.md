@@ -10,6 +10,7 @@ linebot/{channelId}          機器人設定
 ├── schedules/{id}           AI 建立的排程（提醒、定時任務）
 ├── chats/{chatId}           群組、多人聊天室的成員清單（私訊用）
 │   └── history/{id}         該聊天室的訊息與 AI 回覆（AI 的上下文來源）
+├── webMessages/{id}         網頁聊天室的公開訊息（前端監聽）
 ├── images/{id}              DALL-E 產圖紀錄（只寫不讀）
 └── systemLogs/{id}          設定修改紀錄（只寫不讀）
 migrations/{migrationId}     已執行的一次性遷移
@@ -34,18 +35,33 @@ machines/{machineId}         執行小程式（agent/）的電腦
 | dallSize | string | |
 | dallQuality | `standard` \| `hd` | |
 | safetySettings | map | 僅 Gemini，`{ harassment, hate_speech, sexually_explicit, dangerous_content }`，未設定的類別用 Gemini 預設 |
+| web | map | 選填，網頁（Live2D）設定，沒有時不開放網頁：`{ code, liffId, model, motions, expressions }`，見 `WebConfig` |
 
 第一次收到訊息時由 `eventHandler` 以預設值建立。管理員可透過 AI 修改（見 `settingOptions`），每次修改寫一筆 systemLogs。
 
 ## chats/{chatId}/history/{id}
 
-依聊天室分開存放：chatId 為群組（C 開頭）、多人聊天室（R 開頭）或私訊用戶（U 開頭）ID，AI 回覆時只看得到同一個聊天室的對話。伺服器記憶體快取最新 `memory + 10` 筆，每次只讀最新 1 筆比對是否一致。
+依聊天室分開存放：chatId 為群組（C 開頭）、多人聊天室（R 開頭）、私訊用戶（U 開頭）ID，或網頁聊天室（`web`），AI 回覆時只看得到同一個聊天室的對話。伺服器記憶體快取最新 `memory + 10` 筆，每次只讀最新 1 筆比對是否一致。
 
 | 欄位 | 說明 |
 | --- | --- |
 | message | 用戶訊息，AI 回覆以 `[你(名稱)的回覆]` 開頭 |
 | userId | 發話者，AI 回覆為 `ai`（較舊的資料沒有此欄位） |
 | aiReplied | 該則用戶訊息 AI 是否回覆（較舊的資料沒有此欄位） |
+| createdAt | |
+
+## webMessages/{id}
+
+網頁聊天室的公開紀錄，前端以 Firestore 監聽顯示；規則應為所有人可讀、僅 bot 帳號可寫。AI 上下文另存於 `chats/web/history`。
+
+| 欄位 | 說明 |
+| --- | --- |
+| role | `user` \| `ai` |
+| userId | user 才有，發話者 LINE userId（公開可讀） |
+| displayName | 發話者 LINE 名稱，ai 為 bot 名稱 |
+| pictureUrl | user 才有，LINE 頭像 |
+| message | |
+| mood | ai 才有 |
 | createdAt | |
 
 ## memories/{id}

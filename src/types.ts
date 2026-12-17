@@ -22,6 +22,21 @@ export interface ChannelData {
   safetySettings?: Partial<Record<SafetyCategory, SafetyThreshold>>
   // 是否允許 AI 以 MyGO、Ave Mujica 梗圖回覆，未設定視為關閉
   memeImages?: boolean
+  // 網頁（Live2D）設定，沒有時不開放網頁
+  web?: WebConfig
+}
+
+export interface WebConfig {
+  // 網址參數 ?bot= 的值
+  code: string
+  // 此 bot 所在 Provider 的 LIFF ID，前段為 LINE Login channel ID
+  liffId: string
+  // 前端的 Live2D 模型路徑（.model3.json）
+  model: string
+  // AI 可選的動作：模型的動作名稱 → 給 AI 的說明
+  motions: Record<string, string>
+  // mood → 模型的表情名稱
+  expressions: Record<string, string>
 }
 
 export type SafetyCategory =

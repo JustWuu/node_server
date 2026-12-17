@@ -1,0 +1,110 @@
+import { ChannelData } from "@/types.js"
+import { chat } from "@/utils/useAi.js"
+import { addDocument, queryCollection } from "@/utils/useFirebase.js"
+import { addHistory } from "@/utils/useHistory.js"
+import { time as getTime } from "@/utils/useTime.js"
+
+// 每個 bot 只有一個網頁聊天室，AI 上下文存在 chats/web/history
+const WEB_CHAT_ID = "web"
+
+export interface LineProfile {
+  userId: string
+  name: string
+  picture?: string
+}
+
+/**
+ * 以網址參數的代碼找出開放網頁的 bot
+ */
+export async function findWebBot(
+  code: string
+): Promise<ChannelData | undefined> {
+  const [bot]: ChannelData[] = await queryCollection(
+    "linebot",
+    "web.code",
+    "==",
+    code
+  )
+  return bot?.web ? bot : undefined
+}
+
+/**
+ * 向 LINE 驗證 LIFF 的 ID token，無效或過期時回傳 undefined
+ * client_id 為 LINE Login channel ID，即 liffId 的前段
+ */
+export async function verifyIdToken(
+  idToken: string,
+  liffId: string
+): Promise<LineProfile | undefined> {
+  const res = await fetch("https://api.line.me/oauth2/v2.1/verify", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      id_token: idToken,
+      client_id: liffId.split("-")[0]!,
+    }),
+  })
+  if (!res.ok) return undefined
+  const data = (await res.json()) as {
+    sub: string
+    name?: string
+    picture?: string
+  }
+  return { userId: data.sub, name: data.name || "", picture: data.picture }
+}
+
+/**
+ * 處理網頁聊天室的發話：寫入公開紀錄與 AI 上下文，再寫入 AI 回覆
+ * 前端以 Firestore 監聽 webMessages 收到雙方訊息
+ */
+export async function handleWebMessage(
+  channelData: ChannelData,
+  profile: LineProfile,
+  text: string
+): Promise<void> {
+  const { channelId } = channelData
+  const publicCol = `linebot/${channelId}/webMessages`
+  const createdAt = getTime()
+
+  await addDocument(publicCol, {
+    role: "user",
+    userId: profile.userId,
+    displayName: profile.name,
+    pictureUrl: profile.picture || "",
+    message: text,
+    createdAt,
+  })
+  await addHistory(channelId, WEB_CHAT_ID, {
+    message: text,
+    userId: profile.userId,
+    displayName: profile.name,
+    aiReplied: channelData.mod !== "[Debug]",
+    createdAt,
+  })
+
+  if (channelData.mod === "[Debug]") return
+
+  // 不傳 chatId：排程、安靜模式、VM 功能都依賴 LINE 推播，網頁不開放
+  const reply = await chat(
+    channelData,
+    `我是「${profile.name}」，${text}`,
+    profile.userId,
+    profile.name,
+    { historyChatId: WEB_CHAT_ID, until: createdAt }
+  )
+  // AI 呼叫失敗時不回覆
+  if (!reply) return
+
+  await addHistory(channelId, WEB_CHAT_ID, {
+    message: `[你(${channelData.name})的回覆] ${reply.message}`,
+    userId: "ai",
+    createdAt: getTime(),
+  })
+  await addDocument(publicCol, {
+    role: "ai",
+    displayName: channelData.name,
+    message: reply.message,
+    mood: reply.mood || "normal",
+    createdAt: getTime(),
+  })
+}
