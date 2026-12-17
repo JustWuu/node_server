@@ -100,6 +100,8 @@ export interface ReplyMessage {
   vmVerdict?: string
   // 僅網頁：Live2D 要播放的動作名稱（空字串為不播放）
   motion?: string
+  // 僅網頁管理員：要查看紀錄的群組名稱（空字串為不查看），系統讀取後請 AI 再回覆一次
+  readChat?: string
 }
 
 export type Mood = "normal" | "happy" | "angry" | "shy" | "sad" | "translator"

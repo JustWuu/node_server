@@ -111,6 +111,9 @@ machines/{machineId}         執行小程式（agent/）的電腦
 | 欄位 | 說明 |
 | --- | --- |
 | members | `{ userId: 名字 }`，群組中說過話或加入的成員；離開群組時移除 |
+| chatId | 與文件 ID 相同；記錄群組名稱時寫入 |
+| chatName | 群組名稱（僅群組），收到訊息時以 getGroupSummary 取得，超過 1 天才更新；供網頁管理員以名稱查看群組紀錄 |
+| chatNameAt | chatName 取得時間（毫秒） |
 | aliases | `{ userId: [綽號] }`，成員在這個群組被叫的綽號（每人最多 5 個），由 AI 回覆的 `aliases` 欄位以完整列表覆蓋記錄，可記給任何群組成員（例如有人說「d豪V豪b 就是家豪」）；與 LINE 名字一起用來找出對話中被談論的人 |
 | mute | 被要求安靜的狀態：`until` 安靜到何時（毫秒）、`level` 24 小時內第幾次、`lastMutedAt`、`timid` 安靜結束後第一次插話是否要小心詢問 |
 

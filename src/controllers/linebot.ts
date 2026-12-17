@@ -180,6 +180,34 @@ const removeMember = async (
   }
 }
 
+// 群組名稱記錄於 chats/{chatId} 的 chatName，供網頁 AI 以名稱查詢群組紀錄
+// 改名不會有事件通知，超過 1 天才重新取得，避免每則訊息都呼叫 LINE API
+const CHAT_NAME_TTL = 24 * 60 * 60 * 1000
+
+const trackGroupName = async (
+  channelId: string,
+  groupId: string,
+  chatDoc?: { chatName?: string; chatNameAt?: number }
+) => {
+  if (
+    chatDoc?.chatName &&
+    Date.now() - (chatDoc.chatNameAt || 0) < CHAT_NAME_TTL
+  )
+    return
+  try {
+    const { groupName } = await new messagingApi.MessagingApiClient(
+      getClientConfig(channelId)
+    ).getGroupSummary(groupId)
+    await mergeDocument(`linebot/${channelId}/chats`, groupId, {
+      chatId: groupId,
+      chatName: groupName,
+      chatNameAt: Date.now(),
+    })
+  } catch (error) {
+    console.log("trackGroupName error:", error)
+  }
+}
+
 const getMembers = (chatDoc?: {
   members?: Record<string, string>
 }): ChatMember[] =>
@@ -640,6 +668,9 @@ const handleEvent = async (
     isGroup && chatId
       ? await getDocument(`linebot/${channelId}/chats`, chatId)
       : undefined
+  if (source?.type === "group") {
+    await trackGroupName(channelId, source.groupId, chatDoc)
+  }
   const mute: MuteState | undefined = chatDoc?.mute
   const muted = !!mute && mute.until > Date.now()
 

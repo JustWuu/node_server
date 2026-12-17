@@ -625,6 +625,10 @@ export async function chat(
     macroInfo?: string
     // 網頁 Live2D 可播放的動作（名稱 → 說明）：提供時 AI 可回傳 motion
     motions?: Record<string, string>
+    // 網頁沒有所在群組：以所有認識的人比對被提到的人（只用來帶入分析，不開放私訊）
+    knownUsers?: { members: ChatMember[]; aliases: Record<string, string[]> }
+    // 網頁管理員可查詢紀錄的群組名稱：提供時 AI 可回傳 readChat
+    chatNames?: string[]
   } = {}
 ): Promise<ReplyMessage | undefined> {
   const time = date()
@@ -640,6 +644,8 @@ export async function chat(
     vmCheck,
     macroInfo,
     motions,
+    knownUsers,
+    chatNames,
   } = options
   const memeText = allowMeme
     ? "\n\n你可以改用 MyGO、Ave Mujica 的動畫截圖梗圖回覆（只送圖、不送文字）：你想說的話很適合用某句動畫台詞表達、或用梗圖回應更生動有趣時就可以用；有人要求你傳梗圖、圖片或某句台詞時一定要用；一般問答、查資料或需要完整說明時不要用。要用時在 memeKeywords 填 1～3 個想表達的台詞或關鍵詞（例如「已經結束了」「為什麼」「好耶」；對方指定台詞時填該台詞原文；沒有指定時依對話情境填想表達的情緒或台詞，不要填「梗圖」「圖片」或人名），message 仍需填寫你想表達的意思。"
@@ -671,9 +677,9 @@ export async function chat(
     ? pickRelatedUsers(
         { userId, displayName },
         history,
-        members,
+        knownUsers?.members ?? members,
         message,
-        aliases
+        knownUsers?.aliases ?? aliases
       )
     : []
   const analyses = await getUserAnalyses(
@@ -944,6 +950,14 @@ export async function chat(
               description: "要求停止執行中的巨集時填 true",
             },
           }),
+          ...(chatNames && {
+            readChat: {
+              type: "string",
+              enum: [...chatNames, ""],
+              description:
+                "管理員明確要求查看某個群組的對話紀錄（例如「看一下某某群在聊什麼」）時，填該群組的名稱，系統會讀取紀錄並請你再回覆一次，這次的 message 簡短表示正在查看即可；名稱對不上或沒有要求時填空字串，對不上時在回覆中詢問是哪一個群組",
+            },
+          }),
           ...(motions && {
             motion: {
               type: "string",
@@ -1011,6 +1025,7 @@ export async function chat(
           ...(chatId ? ["schedules"] : []),
           ...(isAdmin && chatId ? ["takeVmScreenshot", "needMacroInfo"] : []),
           ...(macroInfo !== undefined ? ["runMacro", "stopMacro"] : []),
+          ...(chatNames ? ["readChat"] : []),
           ...(motions ? ["motion"] : []),
           ...(vmCheck ? ["notify", "vmVerdict"] : []),
           ...(isAdmin ? ["settings"] : []),
