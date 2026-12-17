@@ -37,6 +37,8 @@ export interface WebConfig {
   motions: Record<string, string>
   // mood → 模型的表情名稱
   expressions: Record<string, string>
+  // 收到使用者訊息、等待 AI 回覆時播放的動作（「組名:編號」），未設定時不播放
+  thinkingMotion?: string
 }
 
 export type SafetyCategory =

@@ -24,7 +24,7 @@ webRouter.get(
     const { code } = req.params as { code: string }
     const bot = await findWebBot(code)
     if (!bot) return res.status(404).json({ status: "not found" })
-    const { liffId, model, motions, expressions } = bot.web!
+    const { liffId, model, motions, expressions, thinkingMotion } = bot.web!
     return res.status(200).json({
       channelId: bot.channelId,
       name: bot.name,
@@ -32,6 +32,7 @@ webRouter.get(
       model,
       motions: Object.keys(motions || {}),
       expressions: expressions || {},
+      thinkingMotion: thinkingMotion || "",
     })
   }
 )
