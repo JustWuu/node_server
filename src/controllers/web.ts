@@ -8,14 +8,12 @@ import {
   queryCollection,
 } from "@/utils/useFirebase.js"
 import { getChatsInfo } from "@/utils/useChats.js"
-import { addHistory, readHistory } from "@/utils/useHistory.js"
+import { readHistory, WEB_CHAT_ID } from "@/utils/useHistory.js"
 import { generateRandomString } from "@/utils/useRandom.js"
 import { getAudio } from "@/utils/useSpeechCache.js"
 import { speechUrl } from "@/utils/useSpeechUrl.js"
 import { time as getTime } from "@/utils/useTime.js"
 
-// 每個 bot 只有一個網頁聊天室，AI 上下文存在 chats/web/history
-const WEB_CHAT_ID = "web"
 // 管理員查看群組紀錄時讀取的筆數（找紀錄需要比平常回覆更長的範圍）
 const READ_CHAT_SIZE = 50
 // 聊天室安靜多久後 AI 主動開話題
@@ -166,14 +164,6 @@ export async function handleWebMessage(
     message: text,
     createdAt,
   })
-  await addHistory(channelId, WEB_CHAT_ID, {
-    message: text,
-    userId: profile.userId,
-    displayName: profile.name,
-    aiReplied: channelData.mod !== "[Debug]",
-    createdAt,
-  })
-
   if (channelData.mod === "[Debug]") return
 
   // 尚未填寫動作說明時不讓 AI 選動作
@@ -242,7 +232,7 @@ async function prepareSpeech(voice: string, text: string): Promise<string> {
 }
 
 /**
- * 寫入 AI 回覆到 AI 上下文與公開紀錄
+ * 寫入 AI 回覆到公開紀錄（webMessages 同時是網頁聊天室的 AI 上下文）
  * proactive：AI 主動說的話（idle 冷場開話題、greet 打招呼），用來計算連續冷場次數
  */
 async function saveAiReply(
@@ -251,11 +241,6 @@ async function saveAiReply(
   proactive?: "idle" | "greet"
 ): Promise<void> {
   const { channelId } = channelData
-  await addHistory(channelId, WEB_CHAT_ID, {
-    message: `[你(${channelData.name})的回覆] ${reply.message}`,
-    userId: "ai",
-    createdAt: getTime(),
-  })
   // 網頁以 Live2D 配合語音為主，每則回覆都唸出來；網址唸不出來，語音中去除
   const spoken = reply.message.replace(/https?:\/\/\S+/g, "").trim()
   const audioUrl = spoken ? await prepareSpeech(channelData.voice, spoken) : ""

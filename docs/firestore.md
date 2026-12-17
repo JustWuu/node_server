@@ -42,7 +42,7 @@ machines/{machineId}         執行小程式（agent/）的電腦
 
 ## chats/{chatId}/history/{id}
 
-依聊天室分開存放：chatId 為群組（C 開頭）、多人聊天室（R 開頭）、私訊用戶（U 開頭）ID，或網頁聊天室（`web`），AI 回覆時只看得到同一個聊天室的對話。伺服器記憶體快取最新 `memory + 10` 筆，每次只讀最新 1 筆比對是否一致。
+依聊天室分開存放：chatId 為群組（C 開頭）、多人聊天室（R 開頭）、私訊用戶（U 開頭）ID，AI 回覆時只看得到同一個聊天室的對話。網頁聊天室（chatId `web`）不存在這裡，直接讀 `webMessages`（見下方）。伺服器記憶體快取最新 `memory + 10` 筆，每次只讀最新 1 筆比對是否一致。
 
 | 欄位 | 說明 |
 | --- | --- |
@@ -53,7 +53,7 @@ machines/{machineId}         執行小程式（agent/）的電腦
 
 ## webMessages/{id}
 
-網頁聊天室的公開紀錄，前端以 Firestore 監聽顯示；規則應為所有人可讀、僅 bot 帳號可寫。AI 上下文另存於 `chats/web/history`。
+網頁聊天室的公開紀錄，前端以 Firestore 監聽顯示；規則應為所有人可讀、僅 bot 帳號可寫。同時也是網頁聊天室的 AI 上下文：`readHistory` 以 chatId `web` 讀取時改讀此集合，AI 的訊息轉成 `[你(名稱)的回覆]` 開頭，格式與 LINE 相同。
 
 | 欄位 | 說明 |
 | --- | --- |

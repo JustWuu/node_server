@@ -17,9 +17,33 @@ export interface HistoryDoc {
 // 每個聊天室一份，由新到舊，最多 size 筆；Cloud Run 冷啟動後清空，第一次讀取時重新載入
 const caches = new Map<string, { docs: HistoryDoc[]; size: number }>()
 
+// 網頁聊天室：對話只存在公開的 webMessages（網頁顯示用），AI 上下文直接讀它，不另存一份
+export const WEB_CHAT_ID = "web"
+
 // 依聊天室（群組、多人聊天室、私訊的用戶）分開存放，避免 AI 把別的群組的對話帶進來
 const historyCol = (channelId: string, chatId: string) =>
-  `linebot/${channelId}/chats/${chatId}/history`
+  chatId === WEB_CHAT_ID
+    ? `linebot/${channelId}/webMessages`
+    : `linebot/${channelId}/chats/${chatId}/history`
+
+/**
+ * webMessages 轉成對話紀錄格式：AI 的話改為與 LINE 相同的「[你(名稱)的回覆]」開頭、userId 為 ai
+ */
+const fromWebMessage = (doc: HistoryDoc & { role?: string }): HistoryDoc =>
+  doc.role === "ai"
+    ? {
+        id: doc.id,
+        message: `[你(${doc.displayName})的回覆] ${doc.message}`,
+        userId: "ai",
+        createdAt: doc.createdAt,
+      }
+    : {
+        id: doc.id,
+        message: doc.message,
+        userId: doc.userId,
+        displayName: doc.displayName,
+        createdAt: doc.createdAt,
+      }
 
 /**
  * 讀取最新的 size 筆對話紀錄（由新到舊）
@@ -40,7 +64,8 @@ export async function readHistory(
       return cache.docs.slice(0, size)
     }
   }
-  const docs: HistoryDoc[] = await getLinebotMessageCollection(col, size)
+  const raw: HistoryDoc[] = await getLinebotMessageCollection(col, size)
+  const docs = chatId === WEB_CHAT_ID ? raw.map(fromWebMessage) : raw
   caches.set(col, { docs, size })
   return docs.slice()
 }
