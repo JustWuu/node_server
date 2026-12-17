@@ -2,7 +2,9 @@ import { ChannelData, ReplyMessage, WebConfig } from "@/types.js"
 import { chat } from "@/utils/useAi.js"
 import {
   addDocument,
+  deleteDocument,
   getLinebotMessageCollection,
+  mergeDocument,
   queryCollection,
 } from "@/utils/useFirebase.js"
 import { getChatsInfo } from "@/utils/useChats.js"
@@ -54,6 +56,12 @@ export async function findWebBot(
   return bot?.web ? bot : undefined
 }
 
+// 驗證過的 ID token 快取到過期為止：在線心跳每 30 秒一次，不必每次都問 LINE
+const verifiedTokens = new Map<
+  string,
+  { profile: LineProfile; expiresAt: number }
+>()
+
 /**
  * 向 LINE 驗證 LIFF 的 ID token，無效或過期時回傳 undefined
  * client_id 為 LINE Login channel ID，即 liffId 的前段
@@ -62,6 +70,9 @@ export async function verifyIdToken(
   idToken: string,
   liffId: string
 ): Promise<LineProfile | undefined> {
+  const cached = verifiedTokens.get(idToken)
+  if (cached && cached.expiresAt > Date.now()) return cached.profile
+  verifiedTokens.delete(idToken)
   const res = await fetch("https://api.line.me/oauth2/v2.1/verify", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -73,10 +84,65 @@ export async function verifyIdToken(
   if (!res.ok) return undefined
   const data = (await res.json()) as {
     sub: string
+    exp: number
     name?: string
     picture?: string
   }
-  return { userId: data.sub, name: data.name || "", picture: data.picture }
+  const profile = {
+    userId: data.sub,
+    name: data.name || "",
+    picture: data.picture,
+  }
+  // 順便清掉已過期的快取，避免無限增加
+  for (const [token, entry] of verifiedTokens) {
+    if (entry.expiresAt <= Date.now()) verifiedTokens.delete(token)
+  }
+  verifiedTokens.set(idToken, { profile, expiresAt: data.exp * 1000 })
+  return profile
+}
+
+// 在線心跳的間隔由前端決定（30 秒），超過這個時間沒回報的紀錄定期清除
+const PRESENCE_EXPIRE = 10 * 60 * 1000
+const PRESENCE_CLEANUP_INTERVAL = 5 * 60 * 1000
+const lastPresenceCleanup = new Map<string, number>()
+
+/**
+ * 更新網頁聊天室的在線狀態（linebot/{channelId}/webPresence，公開唯讀）
+ * 登入者以 userId 為文件 ID（多個分頁算一人），訪客以分頁的 sessionId；leave 時刪除
+ * 前端以 lastSeenAt 判斷是否還在線
+ */
+export async function updatePresence(
+  channelData: ChannelData,
+  profile: LineProfile | undefined,
+  sessionId: string,
+  leave: boolean
+): Promise<void> {
+  const col = `linebot/${channelData.channelId}/webPresence`
+  const id = profile ? profile.userId : `guest-${sessionId}`
+  if (leave) {
+    await deleteDocument(col, id)
+    return
+  }
+  await mergeDocument(col, id, {
+    id,
+    displayName: profile?.name || "訪客",
+    pictureUrl: profile?.picture || "",
+    guest: !profile,
+    lastSeenAt: Date.now(),
+  })
+
+  // 關閉分頁沒送出離開通知的紀錄，定期清除
+  const now = Date.now()
+  if (now - (lastPresenceCleanup.get(col) || 0) < PRESENCE_CLEANUP_INTERVAL)
+    return
+  lastPresenceCleanup.set(col, now)
+  const stale: Array<{ id: string }> = await queryCollection(
+    col,
+    "lastSeenAt",
+    "<",
+    now - PRESENCE_EXPIRE
+  )
+  await Promise.all(stale.map((doc) => deleteDocument(col, doc.id)))
 }
 
 /**

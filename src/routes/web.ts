@@ -3,6 +3,7 @@ import {
   findWebBot,
   handleProactive,
   handleWebMessage,
+  updatePresence,
   verifyIdToken,
 } from "@/controllers/web.js"
 import { ChannelData } from "@/types.js"
@@ -96,6 +97,36 @@ webRouter.post(
       return res.status(200).json({ status: spoke ? "spoke" : "skipped" })
     } catch (error) {
       console.log("handleProactive error:", error)
+      return res.status(500).json({ status: "error" })
+    }
+  }
+)
+
+/* 在線心跳：開著網頁的人每 30 秒回報，關閉分頁時 leave；未登入的訪客不帶 token */
+webRouter.post(
+  "/bots/:code/presence",
+  async (req: Request, res: Response): Promise<Response> => {
+    const { code } = req.params as { code: string }
+    const bot = await findWebBot(code)
+    if (!bot) return res.status(404).json({ status: "not found" })
+
+    const sessionId = req.body?.sessionId
+    if (typeof sessionId !== "string" || !/^[\w-]{8,64}$/.test(sessionId)) {
+      return res.status(400).json({ status: "invalid session" })
+    }
+    // 帶了 token 卻無效時回 401，不當成訪客，避免登入者被顯示為訪客
+    const profile = req.get("Authorization")
+      ? await authenticate(req, bot)
+      : undefined
+    if (req.get("Authorization") && !profile) {
+      return res.status(401).json({ status: "unauthorized" })
+    }
+
+    try {
+      await updatePresence(bot, profile, sessionId, req.body?.leave === true)
+      return res.status(200).json({ status: "success" })
+    } catch (error) {
+      console.log("updatePresence error:", error)
       return res.status(500).json({ status: "error" })
     }
   }

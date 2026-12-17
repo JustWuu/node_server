@@ -11,6 +11,7 @@ linebot/{channelId}          機器人設定
 ├── chats/{chatId}           群組、多人聊天室的成員清單（私訊用）
 │   └── history/{id}         該聊天室的訊息與 AI 回覆（AI 的上下文來源）
 ├── webMessages/{id}         網頁聊天室的公開訊息（前端監聽）
+├── webPresence/{id}         網頁聊天室的在線狀態（前端監聽）
 ├── images/{id}              DALL-E 產圖紀錄（只寫不讀）
 └── systemLogs/{id}          設定修改紀錄（只寫不讀）
 migrations/{migrationId}     已執行的一次性遷移
@@ -66,6 +67,18 @@ machines/{machineId}         執行小程式（agent/）的電腦
 | audioUrl | ai 才有，語音網址（`/speech` 簽章網址，內容去除網址）；未設定語音時為空字串 |
 | proactive | ai 主動說的話才有：`idle` 冷場開話題、`greet` 登入者進入時打招呼；最近 3 則都是 `idle` 時不再主動開話題 |
 | createdAt | |
+
+## webPresence/{id}
+
+網頁聊天室目前在線的人，公開唯讀、僅 bot 帳號可寫。開著網頁的人每 30 秒回報（`POST /web/bots/:code/presence`），關閉分頁時刪除；前端以 `lastSeenAt` 70 秒內視為在線，超過 10 分鐘的紀錄由後端定期清除。
+
+| 欄位 | 說明 |
+| --- | --- |
+| id | 與文件 ID 相同：登入者為 userId（多個分頁算一人），訪客為 `guest-{分頁 sessionId}` |
+| displayName | LINE 名稱，訪客為「訪客」 |
+| pictureUrl | LINE 頭像，訪客為空字串 |
+| guest | 是否為未登入的訪客 |
+| lastSeenAt | 最後回報時間（毫秒） |
 
 ## memories/{id}
 
