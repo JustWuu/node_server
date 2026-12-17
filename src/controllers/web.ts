@@ -10,6 +10,7 @@ import {
 import { getChatsInfo } from "@/utils/useChats.js"
 import { addHistory, readHistory } from "@/utils/useHistory.js"
 import { generateRandomString } from "@/utils/useRandom.js"
+import { getAudio } from "@/utils/useSpeechCache.js"
 import { speechUrl } from "@/utils/useSpeechUrl.js"
 import { time as getTime } from "@/utils/useTime.js"
 
@@ -225,6 +226,22 @@ export async function handleWebMessage(
 }
 
 /**
+ * 先產生語音放進快取，再回傳語音網址：網頁收到回覆時語音已備妥，文字與語音可同時出現
+ * 產生失敗（例如超過語音模型每分鐘上限）時回傳空字串，網頁只顯示文字
+ */
+async function prepareSpeech(voice: string, text: string): Promise<string> {
+  const url = speechUrl(voice, text)
+  if (!url) return ""
+  try {
+    await getAudio(voice, text, false, Date.now())
+    return url
+  } catch (error) {
+    console.log("prepareSpeech error:", error)
+    return ""
+  }
+}
+
+/**
  * 寫入 AI 回覆到 AI 上下文與公開紀錄
  * proactive：AI 主動說的話（idle 冷場開話題、greet 打招呼），用來計算連續冷場次數
  */
@@ -241,13 +258,14 @@ async function saveAiReply(
   })
   // 網頁以 Live2D 配合語音為主，每則回覆都唸出來；網址唸不出來，語音中去除
   const spoken = reply.message.replace(/https?:\/\/\S+/g, "").trim()
+  const audioUrl = spoken ? await prepareSpeech(channelData.voice, spoken) : ""
   await addDocument(`linebot/${channelId}/webMessages`, {
     role: "ai",
     displayName: channelData.name,
     message: reply.message,
     mood: reply.mood || "normal",
     motion: reply.motion || "",
-    audioUrl: (spoken && speechUrl(channelData.voice, spoken)) || "",
+    audioUrl,
     ...(proactive && { proactive }),
     createdAt: getTime(),
   })
