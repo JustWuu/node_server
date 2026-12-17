@@ -1,8 +1,12 @@
 import Router, { Application, Request, Response } from "express"
 import { textToSpeech } from "@/utils/useAi.js"
 import { verifySpeechUrl } from "@/utils/useSpeechUrl.js"
+import { webCors } from "@/utils/useWebCors.js"
 
 const speechRouter: Application = Router()
+
+// 網頁以 AudioContext 分析語音做 Live2D 對嘴，需要 CORS 標頭
+speechRouter.use(webCors)
 
 // 群組成員各自播放時都會來抓音檔；保存最新的 20 段，同一段語音不重複產生
 // 重啟後清空，之後照常重新產生

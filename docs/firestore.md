@@ -63,6 +63,7 @@ machines/{machineId}         執行小程式（agent/）的電腦
 | message | |
 | mood | ai 才有 |
 | motion | ai 才有，Live2D 要播放的動作組名稱，空字串為不播放 |
+| audioUrl | ai 才有，語音網址（`/speech` 簽章網址，內容去除網址）；未設定語音時為空字串 |
 | createdAt | |
 
 ## memories/{id}

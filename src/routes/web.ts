@@ -4,30 +4,15 @@ import {
   handleWebMessage,
   verifyIdToken,
 } from "@/controllers/web.js"
+import { webCors } from "@/utils/useWebCors.js"
 
 const webRouter: Application = Router()
 
 // 網頁訊息長度上限，避免一次送入過長內容消耗 AI 額度
 const MAX_MESSAGE_LENGTH = 500
 
-/* 前端部署在 Firebase Hosting，只開放 WEB_ORIGIN 列出的網域（逗號分隔） */
-webRouter.use((req, res, next) => {
-  const origin = req.get("Origin")
-  const allowed = (process.env.WEB_ORIGIN || "").split(",").map((o) => o.trim())
-  if (origin && allowed.includes(origin)) {
-    res.set({
-      "Access-Control-Allow-Origin": origin,
-      "Access-Control-Allow-Headers": "Authorization, Content-Type",
-      "Access-Control-Allow-Methods": "GET, POST",
-      Vary: "Origin",
-    })
-  }
-  if (req.method === "OPTIONS") {
-    res.sendStatus(204)
-    return
-  }
-  next()
-})
+/* 前端部署在 Firebase Hosting，只開放 WEB_ORIGIN 列出的網域 */
+webRouter.use(webCors)
 webRouter.use(Router.json())
 
 /* 前端載入時取得 bot 的公開資訊 */

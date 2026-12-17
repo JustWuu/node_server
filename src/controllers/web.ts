@@ -3,6 +3,7 @@ import { chat } from "@/utils/useAi.js"
 import { addDocument, queryCollection } from "@/utils/useFirebase.js"
 import { addHistory } from "@/utils/useHistory.js"
 import { generateRandomString } from "@/utils/useRandom.js"
+import { speechUrl } from "@/utils/useSpeechUrl.js"
 import { time as getTime } from "@/utils/useTime.js"
 
 // 每個 bot 只有一個網頁聊天室，AI 上下文存在 chats/web/history
@@ -118,12 +119,15 @@ export async function handleWebMessage(
     userId: "ai",
     createdAt: getTime(),
   })
+  // 網頁以 Live2D 配合語音為主，每則回覆都唸出來；網址唸不出來，語音中去除
+  const spoken = reply.message.replace(/https?:\/\/\S+/g, "").trim()
   await addDocument(publicCol, {
     role: "ai",
     displayName: channelData.name,
     message: reply.message,
     mood: reply.mood || "normal",
     motion: reply.motion || "",
+    audioUrl: (spoken && speechUrl(channelData.voice, spoken)) || "",
     createdAt: getTime(),
   })
 }
