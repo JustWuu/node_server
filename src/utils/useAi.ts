@@ -623,6 +623,8 @@ export async function chat(
     vmCheck?: boolean
     // 管理員提到巨集時讀取的巨集清單與紀錄：提供時 AI 可回傳 runMacro、stopMacro
     macroInfo?: string
+    // 網頁 Live2D 可播放的動作（名稱 → 說明）：提供時 AI 可回傳 motion
+    motions?: Record<string, string>
   } = {}
 ): Promise<ReplyMessage | undefined> {
   const time = date()
@@ -637,6 +639,7 @@ export async function chat(
     until,
     vmCheck,
     macroInfo,
+    motions,
   } = options
   const memeText = allowMeme
     ? "\n\n你可以改用 MyGO、Ave Mujica 的動畫截圖梗圖回覆（只送圖、不送文字）：你想說的話很適合用某句動畫台詞表達、或用梗圖回應更生動有趣時就可以用；有人要求你傳梗圖、圖片或某句台詞時一定要用；一般問答、查資料或需要完整說明時不要用。要用時在 memeKeywords 填 1～3 個想表達的台詞或關鍵詞（例如「已經結束了」「為什麼」「好耶」；對方指定台詞時填該台詞原文；沒有指定時依對話情境填想表達的情緒或台詞，不要填「梗圖」「圖片」或人名），message 仍需填寫你想表達的意思。"
@@ -941,6 +944,17 @@ export async function chat(
               description: "要求停止執行中的巨集時填 true",
             },
           }),
+          ...(motions && {
+            motion: {
+              type: "string",
+              enum: [...Object.keys(motions), ""],
+              description: `你說這句話時角色要做的動作，配合語氣與內容挑選；沒有適合的動作時填空字串。可用的動作：${Object.entries(
+                motions
+              )
+                .map(([name, description]) => `${name}（${description}）`)
+                .join("、")}`,
+            },
+          }),
           ...(vmCheck && {
             notify: {
               type: "boolean",
@@ -997,6 +1011,7 @@ export async function chat(
           ...(chatId ? ["schedules"] : []),
           ...(isAdmin && chatId ? ["takeVmScreenshot", "needMacroInfo"] : []),
           ...(macroInfo !== undefined ? ["runMacro", "stopMacro"] : []),
+          ...(motions ? ["motion"] : []),
           ...(vmCheck ? ["notify", "vmVerdict"] : []),
           ...(isAdmin ? ["settings"] : []),
         ],

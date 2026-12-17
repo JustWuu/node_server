@@ -62,6 +62,7 @@ machines/{machineId}         執行小程式（agent/）的電腦
 | pictureUrl | user 才有，LINE 頭像 |
 | message | |
 | mood | ai 才有 |
+| motion | ai 才有，Live2D 要播放的動作組名稱，空字串為不播放 |
 | createdAt | |
 
 ## memories/{id}

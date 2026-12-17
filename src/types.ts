@@ -98,6 +98,8 @@ export interface ReplyMessage {
   // 僅 VM 截圖排程：這次是否推播，以及對畫面狀態的判斷（存到排程供下次比較）
   notify?: boolean
   vmVerdict?: string
+  // 僅網頁：Live2D 要播放的動作名稱（空字串為不播放）
+  motion?: string
 }
 
 export type Mood = "normal" | "happy" | "angry" | "shy" | "sad" | "translator"

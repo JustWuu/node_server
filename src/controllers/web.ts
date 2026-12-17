@@ -96,13 +96,19 @@ export async function handleWebMessage(
 
   if (channelData.mod === "[Debug]") return
 
+  // 尚未填寫動作說明時不讓 AI 選動作
+  const motions = channelData.web?.motions || {}
   // 不傳 chatId：排程、安靜模式、VM 功能都依賴 LINE 推播，網頁不開放
   const reply = await chat(
     channelData,
     `我是「${profile.name}」，${text}`,
     profile.userId,
     profile.name,
-    { historyChatId: WEB_CHAT_ID, until: createdAt }
+    {
+      historyChatId: WEB_CHAT_ID,
+      until: createdAt,
+      motions: Object.keys(motions).length ? motions : undefined,
+    }
   )
   // AI 呼叫失敗時不回覆
   if (!reply) return
@@ -117,6 +123,7 @@ export async function handleWebMessage(
     displayName: channelData.name,
     message: reply.message,
     mood: reply.mood || "normal",
+    motion: reply.motion || "",
     createdAt: getTime(),
   })
 }
