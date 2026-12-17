@@ -189,26 +189,29 @@ async function saveAiReply(
 
 // 正在產生主動發言的 bot，避免多位觀看者同時觸發而重複說話
 const proactiveLocks = new Set<string>()
-// 最近打過招呼的人（channelId:userId → 時間）
+// 最近打過招呼的人（channelId:userId → 時間）；未登入的訪客共用 channelId:guest
 const greetedAt = new Map<string, number>()
+// 未登入的訪客不需驗證就能觸發，所有訪客共用較短的冷卻，避免重新整理洗 AI 用量
+const GUEST_GREET_COOLDOWN = 60 * 1000
 
 /**
- * AI 主動說話：登入者進入時打招呼（enter），或聊天室冷場時開話題（idle）
- * 由開著網頁的登入者觸發，是否真的要說由這裡判斷；回傳是否有說話
+ * AI 主動說話：有人進入時打招呼（enter），或聊天室冷場時開話題（idle）
+ * enter 時沒有 profile 代表未登入的訪客；idle 只由登入者觸發
+ * 是否真的要說由這裡判斷；回傳是否有說話
  */
 export async function handleProactive(
   channelData: ChannelData,
-  profile: LineProfile,
+  profile: LineProfile | undefined,
   type: "enter" | "idle"
 ): Promise<boolean> {
   const { channelId } = channelData
   if (channelData.mod === "[Debug]" || proactiveLocks.has(channelId))
     return false
 
-  const greetKey = `${channelId}:${profile.userId}`
+  const greetKey = `${channelId}:${profile?.userId || "guest"}`
   if (type === "enter") {
-    if (Date.now() - (greetedAt.get(greetKey) || 0) < GREET_COOLDOWN)
-      return false
+    const cooldown = profile ? GREET_COOLDOWN : GUEST_GREET_COOLDOWN
+    if (Date.now() - (greetedAt.get(greetKey) || 0) < cooldown) return false
   } else {
     const recent: Array<{ createdAt: number; proactive?: string }> =
       await getLinebotMessageCollection(
@@ -222,27 +225,39 @@ export async function handleProactive(
       return false
   }
 
+  // 登入者打招呼帶入他本人，讓 AI 參考對他的認識；訪客與冷場不帶任何人
+  const prompt =
+    type === "idle"
+      ? {
+          message: "（系統通知：聊天室已經安靜一陣子了）",
+          hint: "聊天室冷場了，主動說 1～2 句話：延續剛才的話題、關心大家，或開個輕鬆的新話題；不要重複自己剛說過的話。",
+        }
+      : profile
+        ? {
+            message: `（系統通知：「${profile.name}」剛進入網頁聊天室）`,
+            hint: `「${profile.name}」剛進來，用名字跟他打招呼（1～2 句）；認識他的話可以自然提到對他的了解或之前聊過的事。`,
+          }
+        : {
+            message: "（系統通知：有一位未登入的訪客剛進入網頁聊天室）",
+            hint: "有一位沒有登入的訪客剛進來，你不知道他是誰：用輕鬆俏皮的語氣打招呼，並提醒他用 LINE 登入你才認得他、也才能跟你說話（1～2 句，例如「嗨嗨～那個誰～要登入我才認識你喔」，用你自己的說法）。",
+          }
+
   proactiveLocks.add(channelId)
   try {
     if (type === "enter") greetedAt.set(greetKey, Date.now())
     const motions = channelData.web?.motions || {}
     const { knownUsers } = await getChatsInfo(channelId)
-    // 沒有發話者：idle 不帶任何人；greet 帶進來的人，讓 AI 參考對他的認識
+    const speaker = type === "enter" ? profile : undefined
     const reply = await chat(
       channelData,
-      type === "enter"
-        ? `（系統通知：「${profile.name}」剛進入網頁聊天室）`
-        : "（系統通知：聊天室已經安靜一陣子了）",
-      type === "enter" ? profile.userId : "",
-      type === "enter" ? profile.name : "",
+      prompt.message,
+      speaker?.userId || "",
+      speaker?.name || "",
       {
         historyChatId: WEB_CHAT_ID,
         motions: Object.keys(motions).length ? motions : undefined,
         knownUsers,
-        hint:
-          type === "enter"
-            ? `「${profile.name}」剛進來，用名字跟他打招呼（1～2 句）；認識他的話可以自然提到對他的了解或之前聊過的事。`
-            : "聊天室冷場了，主動說 1～2 句話：延續剛才的話題、關心大家，或開個輕鬆的新話題；不要重複自己剛說過的話。",
+        hint: prompt.hint,
       }
     )
     if (!reply) return false

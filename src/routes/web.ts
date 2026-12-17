@@ -71,7 +71,7 @@ webRouter.post(
   }
 )
 
-/* 開著網頁的登入者通知進入（enter）或冷場（idle），由後端判斷 AI 是否主動說話 */
+/* 開著網頁的人通知進入（enter）或冷場（idle），由後端判斷 AI 是否主動說話 */
 webRouter.post(
   "/bots/:code/proactive",
   async (req: Request, res: Response): Promise<Response> => {
@@ -79,12 +79,15 @@ webRouter.post(
     const bot = await findWebBot(code)
     if (!bot) return res.status(404).json({ status: "not found" })
 
-    const profile = await authenticate(req, bot)
-    if (!profile) return res.status(401).json({ status: "unauthorized" })
-
     const type = req.body?.type
     if (type !== "enter" && type !== "idle") {
       return res.status(400).json({ status: "invalid type" })
+    }
+    // 未登入的訪客只能通知進入（AI 提醒他登入）；冷場開話題只由登入者觸發
+    const guest = type === "enter" && !req.get("Authorization")
+    const profile = guest ? undefined : await authenticate(req, bot)
+    if (!guest && !profile) {
+      return res.status(401).json({ status: "unauthorized" })
     }
 
     // 等 AI 回覆寫入後才回應：Cloud Run 回應後不保證有 CPU 繼續處理
