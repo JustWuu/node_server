@@ -699,9 +699,17 @@ const handleEvent = async (
     (VOICE_REQUEST.test(spokenText) && !VOICE_NEGATION.test(spokenText))
   // 傳位置一定回覆，推薦附近的地點
   const locationShared = event.message.type === "location"
+  // 一對一聊天一律回覆：不需叫名字，也不經 AI 判斷要不要回
+  const directChat = source?.type === "user"
 
   if (channelData.mod !== "[Debug]") {
-    if (callName || memeRequested || quietKeyword || locationShared) {
+    if (
+      directChat ||
+      callName ||
+      memeRequested ||
+      quietKeyword ||
+      locationShared
+    ) {
       aiReplied = true
       quietRequested = quietKeyword
     } else if (!muted) {
