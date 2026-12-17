@@ -9,6 +9,7 @@ import { default as speechRouter } from "@/routes/speech.js"
 import { default as scheduleRouter } from "@/routes/schedule.js"
 import { default as webRouter } from "@/routes/web.js"
 import { runMigrations } from "@/migrations/index.js"
+import { signInBot } from "@/utils/useFirebase.js"
 
 const app: Application = express()
 const PORT = process.env.PORT || 3000
@@ -32,6 +33,18 @@ app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
     stack: process.env.NODE_ENV === "development" ? err.stack : undefined,
   })
 })
+
+// 以 bot 帳號登入：Firestore 規則只允許此帳號讀寫 linebot，前端會公開 Firebase config
+// 在遷移與 listen 前登入，避免未登入時的讀寫被規則擋下
+try {
+  if (!(await signInBot())) {
+    console.error(
+      "未設定 FB_BOT_EMAIL、FB_BOT_PASSWORD，Firestore 讀寫會被規則拒絕"
+    )
+  }
+} catch (error) {
+  console.error("bot 帳號登入失敗：", error)
+}
 
 // 部署後第一次啟動時執行一次性資料遷移
 // 在 listen 前執行，Cloud Run 啟動期間才確定有 CPU 可用

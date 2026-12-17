@@ -212,8 +212,8 @@ export async function deleteCollection(col: string): Promise<number> {
 }
 
 /**
- * 以 bot 專用帳號登入，machines 集合的規則只允許此帳號下指令
- * 未設定 FB_BOT_EMAIL、FB_BOT_PASSWORD 時回傳 false；linebot 等集合不需登入，不受影響
+ * 以 bot 專用帳號登入，Firestore 規則只允許此帳號讀寫 linebot、對 machines 下指令
+ * 伺服器啟動時登入一次；未設定 FB_BOT_EMAIL、FB_BOT_PASSWORD 時回傳 false
  */
 export async function signInBot(): Promise<boolean> {
   const auth = getAuth()
