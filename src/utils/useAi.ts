@@ -220,7 +220,8 @@ export async function describeNearbyPlaces(
  * 將語音轉成逐字稿
  */
 // 語音回覆的語氣：豆花是台灣的年輕女孩
-const SPEECH_STYLE = "台灣口音的年輕女孩，活潑可愛、撒嬌的語氣"
+const SPEECH_STYLE =
+  "台灣口音的十幾歲妹妹，音調偏高、聲音甜美清亮，活潑可愛、帶點撒嬌的語氣"
 // 被要求唱歌時的語氣；語音模型無法真的唱，實測此說法最接近帶旋律的唱法
 const SING_STYLE =
   "台灣口音的年輕女孩，用唱歌的方式、帶著旋律把歌詞唱出來，不要用念的"
