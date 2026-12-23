@@ -4,6 +4,10 @@ export interface ChannelData {
   channelId: string
   mod: string
   voice: string
+  // 語音回覆的語氣描述，未設定時用預設語氣
+  voiceStyle?: string
+  // 唱歌時的語氣描述，未設定時用預設語氣
+  singStyle?: string
   systemContent: string
   image: boolean
   chatModel: string

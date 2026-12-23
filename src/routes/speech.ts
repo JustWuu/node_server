@@ -15,12 +15,16 @@ speechRouter.get(
     const { voice, text } = req.params as { voice: string; text: string }
     const sing = req.query.sing === "1"
     const createdAt = Number(req.query.t) || 0
+    // 舊網址沒有 c，套用預設語氣
+    const channelId = typeof req.query.c === "string" ? req.query.c : undefined
     // 只接受機器人自己產生的網址，簽章不符時不呼叫語音模型
-    if (!verifySpeechUrl(voice, text, req.query.sig, sing, createdAt)) {
+    if (
+      !verifySpeechUrl(voice, text, req.query.sig, sing, createdAt, channelId)
+    ) {
       return res.status(403).json({ status: "forbidden" })
     }
     try {
-      const audio = await getAudio(voice, text, sing, createdAt)
+      const audio = await getAudio(channelId, voice, text, sing, createdAt)
       return res
         .set({
           "Content-Type": "audio/mpeg",

@@ -425,7 +425,12 @@ export const buildMessages = async (
       }
       break
     case "audio": {
-      const audioUrl = speechUrl(channelData.voice, message, options.sing)
+      const audioUrl = speechUrl(
+        channelData.channelId,
+        channelData.voice,
+        message,
+        options.sing
+      )
       // 未設定 SPEECH_SECRET 或 SPEECH_URL 時無法產生可播放的語音，改送文字
       messages.push(
         audioUrl

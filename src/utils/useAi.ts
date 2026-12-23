@@ -241,12 +241,10 @@ export async function describeNearbyPlaces(
 /**
  * 將語音轉成逐字稿
  */
-// 語音回覆的語氣：豆花是台灣的年輕女孩
-const SPEECH_STYLE =
-  "台灣口音的十幾歲妹妹，音調偏高、聲音甜美清亮，活潑可愛、帶點撒嬌的語氣"
-// 被要求唱歌時的語氣；語音模型無法真的唱，實測此說法最接近帶旋律的唱法
-const SING_STYLE =
-  "台灣口音的年輕女孩，用唱歌的方式、帶著旋律把歌詞唱出來，不要用念的"
+// 語音回覆的預設語氣；各 bot 以 voiceStyle、singStyle 設定符合角色的語氣
+const SPEECH_STYLE = "台灣口音，自然、清楚、有感情的語氣"
+// 被要求唱歌時的預設語氣；語音模型無法真的唱，實測「用唱歌的方式、帶著旋律…不要用念的」最接近帶旋律的唱法
+const SING_STYLE = "台灣口音，用唱歌的方式、帶著旋律把歌詞唱出來，不要用念的"
 const OPENAI_VOICES = [
   "alloy",
   "ash",
@@ -264,14 +262,17 @@ const OPENAI_VOICES = [
  * 文字轉語音（mp3），供 LINE 語音訊息使用
  * voice 為機器人設定的聲音；不是該 provider 的聲音時改用預設（Gemini：Zephyr，OpenAI：coral）
  * FALLBACK_MODELS 為對話模型不能用來產生語音，暫時性錯誤時以同一模型重試一次
- * sing 為 true 時以唱歌的語氣產生
+ * sing 為 true 時以唱歌的語氣產生；語氣取自 bot 的 voiceStyle、singStyle，未設定時用預設
  */
 export async function textToSpeech(
   text: string,
   voice: string,
-  sing = false
+  sing = false,
+  channelData?: Pick<ChannelData, "voiceStyle" | "singStyle">
 ): Promise<Buffer> {
-  const style = sing ? SING_STYLE : SPEECH_STYLE
+  const style = sing
+    ? channelData?.singStyle || SING_STYLE
+    : channelData?.voiceStyle || SPEECH_STYLE
   const call = () =>
     aiProvider === "gemini"
       ? geminiSpeech({
@@ -338,6 +339,8 @@ const settingOptions: Record<
   // 切到 [Debug] 後 AI 不會再被呼叫，只能用 Debug End 指令切回
   mod: ["[Product]", "[Debug]"],
   voice: "string",
+  voiceStyle: "string",
+  singStyle: "string",
   systemContent: "string",
   image: "boolean",
   memeImages: "boolean",
@@ -358,6 +361,10 @@ const settingDescriptions: Record<string, string> = {
   mod: "[Debug] 暫停回覆，[Product] 正常運作",
   voice:
     "語音回覆的聲音名稱（Gemini 例如 Zephyr、Kore、Leda；OpenAI 例如 coral、nova）",
+  voiceStyle:
+    "語音回覆的語氣描述，交給語音模型照著唸（例如：台灣口音的十幾歲妹妹，音調偏高、聲音甜美）",
+  singStyle:
+    "被要求唱歌時的語氣描述，需包含「用唱歌的方式、帶著旋律把歌詞唱出來，不要用念的」",
   systemContent: "人格設定",
   image: "是否允許以 DALL-E 產生全新的圖片（僅 OpenAI 模式有效）",
   memeImages: "是否允許以 MyGO、Ave Mujica 動畫截圖梗圖回覆（梗圖功能）",

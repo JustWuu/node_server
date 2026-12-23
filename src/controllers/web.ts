@@ -219,11 +219,15 @@ export async function handleWebMessage(
  * 先產生語音放進快取，再回傳語音網址：網頁收到回覆時語音已備妥，文字與語音可同時出現
  * 產生失敗（例如超過語音模型每分鐘上限）時回傳空字串，網頁只顯示文字
  */
-async function prepareSpeech(voice: string, text: string): Promise<string> {
-  const url = speechUrl(voice, text)
+async function prepareSpeech(
+  channelId: string,
+  voice: string,
+  text: string
+): Promise<string> {
+  const url = speechUrl(channelId, voice, text)
   if (!url) return ""
   try {
-    await getAudio(voice, text, false, Date.now())
+    await getAudio(channelId, voice, text, false, Date.now())
     return url
   } catch (error) {
     console.log("prepareSpeech error:", error)
@@ -243,7 +247,7 @@ async function saveAiReply(
   const { channelId } = channelData
   // 網頁以 Live2D 配合語音為主，每則回覆都唸出來；網址唸不出來，語音中去除
   const spoken = reply.message.replace(/https?:\/\/\S+/g, "").trim()
-  const audioUrl = spoken ? await prepareSpeech(channelData.voice, spoken) : ""
+  const audioUrl = spoken ? await prepareSpeech(channelId, channelData.voice, spoken) : ""
   await addDocument(`linebot/${channelId}/webMessages`, {
     role: "ai",
     displayName: channelData.name,

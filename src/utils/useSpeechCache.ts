@@ -1,4 +1,6 @@
 import { textToSpeech } from "@/utils/useAi.js"
+import { getDocument } from "@/utils/useFirebase.js"
+import { ChannelData } from "@/types.js"
 
 // 群組成員各自播放時都會來抓音檔；保存最新的 20 段，同一段語音不重複產生
 // 網頁回覆寫入前也會先產生一次放進來，讓文字與語音同時出現
@@ -24,19 +26,28 @@ const saveAudio = (key: string, createdAt: number, audio: Buffer) => {
 
 /**
  * 取得語音：有快取直接回傳，產生中則共用同一次產生
+ * channelId 為產生語音的 bot，套用它的語氣設定；舊網址沒有時用預設語氣
  */
 export const getAudio = (
+  channelId: string | undefined,
   voice: string,
   text: string,
   sing: boolean,
   createdAt: number
 ): Promise<Buffer> => {
-  const key = `${voice}\n${text}${sing ? "\nsing" : ""}`
+  // 不同 bot 的語氣不同，同樣的聲音與文字也要分開保存
+  const key = `${channelId || ""}\n${voice}\n${text}${sing ? "\nsing" : ""}`
   const cached = cache.get(key)
   if (cached) return Promise.resolve(cached.audio)
   let job = pending.get(key)
   if (!job) {
-    job = textToSpeech(text, voice, sing).finally(() => pending.delete(key))
+    job = (async () => {
+      // 只在需要產生時才讀 bot 設定，快取命中不讀 Firestore
+      const channelData: ChannelData | undefined = channelId
+        ? await getDocument("linebot", channelId)
+        : undefined
+      return textToSpeech(text, voice, sing, channelData)
+    })().finally(() => pending.delete(key))
     pending.set(key, job)
     job.then((audio) => saveAudio(key, createdAt, audio)).catch(() => {})
   }
