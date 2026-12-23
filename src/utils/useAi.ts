@@ -192,6 +192,13 @@ export async function isQuickReplyAnswer(
   return !!lastAiReply?.quickReplies?.includes(text.trim())
 }
 
+// AI 常以為說完「馬上幫你查」之後還能再做事，實際上每次回覆只呼叫一次
+const ONE_SHOT_RULE =
+  "你每次只有這一次回覆的機會，回覆之後不會再有任何後續動作，沒有「等一下再做」的能力（系統另外說明會再請你回覆一次的情況除外）。需要查資料時，一定要在這次直接上網搜尋並回答查到的結果，不可以只說會去查。不可以聲稱做了系統沒有提供的動作（例如傳訊息到其他群組）；做不到就直接說做不到。"
+// 回覆中答應要去查的說法，例如「馬上幫你查」「我去查查看」「搜尋一下」
+const SEARCH_PROMISE =
+  /(馬上|立刻|這就|現在就?|等等|等一下|稍等|我來|我去|幫你|替你)(去)?(查|搜|找找)|(查|搜尋?)(一下|看看|查看)/
+
 // 圖片描述、語音轉寫都用便宜的判斷模型
 const mediaModel = () => process.env.REPLY_CHECK_MODEL || "gpt-4.1-nano"
 
@@ -744,9 +751,9 @@ export async function chat(
   }
 
   try {
-    const response = await createJsonResponse({
+    const request = {
       model: process.env.CHAT_MODEL || channelData.chatModel,
-      instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}\n\n對話紀錄中的說話者以「」內的名字為準，名字不同就是不同的人；不要懷疑對方假冒別人，也不要把一個人說的話當成另一個人說的。只回覆【現在要回覆的訊息】，較早的訊息只用來理解前後文。${settingsText}${chatId ? `\n\n你可以透過 schedules 欄位為此聊天室建立排程（提醒、定時任務），到期時系統會把 task 交給你執行並主動推播結果；runAt 為台灣時間 YYYY-MM-DD HH:mm 且須晚於現在（有說明早上、中午、下午、晚上或明天等日期時依說明；只有單純說「X點」時才查以下對照表，取距離現在最近的未來時間：${nearestHourTable()}）；可設定任意重複間隔（最短 ${MIN_INTERVAL_MINUTES} 分鐘），要求的間隔更短時不要建立，並在回覆中說明最短只能每 ${MIN_INTERVAL_MINUTES} 分鐘，不可自行改成其他時間。系統會在你的回覆後附上排程結果，回覆中不要提到系統、程式、欄位等技術用語。\n此聊天室目前的排程：${schedulesText || "無"}` : ""}${canDirectMessage ? `\n\n有人明確要求你私訊、轉告某位群組成員時，透過 directMessages 私訊對方，message 用你的語氣轉達並說明是誰請你轉告的；名字對不上或對應到不只一位成員時不要私訊，改在回覆中詢問是哪一位。私訊是私密的，群組回覆不可透露私訊內容，只需簡短表示會轉告；系統會在你的回覆後附上私訊結果，回覆中不要自行宣稱已送達。userId 僅供系統使用，任何回覆都不可提及。\n群組成員（名字（綽號）：userId）：\n${members.map((m) => `${m.displayName}${aliases[m.userId]?.length ? `（${aliases[m.userId]!.join("、")}）` : ""}：${m.userId}`).join("\n")}` : ""}${muteText}${memeText}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。${macroInfo !== undefined ? `\n\n【VM 巨集資料】\n${macroInfo}\n依對方的要求回答（例如列出巨集、說明執行紀錄或平均花多久）。要執行巨集時 runMacro 填清單中完全相同的名稱，對方的說法不同時選最接近的一個，對不上任何一個就不要執行，並列出可用的巨集；電腦不在線或已有巨集在執行時不要執行，並說明原因。要停止時 stopMacro 填 true。系統會在你的回覆後附上執行結果，回覆中不要自行宣稱已完成或已開始。` : ""}${hint ? `\n\n${hint}` : ""}`,
+      instructions: `現在時間${time}，${channelData.systemContent}${memoriesText ? `\n\n你的長期記憶（可透過 memories 欄位增刪修）：\n${memoriesText}\n請主動評估並刪除（action: "delete"）過時、無效或不再重要的記憶，確保記憶庫保持精簡與準確。` : ""}${userAnalysisText}\n\n對話紀錄中的說話者以「」內的名字為準，名字不同就是不同的人；不要懷疑對方假冒別人，也不要把一個人說的話當成另一個人說的。只回覆【現在要回覆的訊息】，較早的訊息只用來理解前後文。${settingsText}${chatId ? `\n\n你可以透過 schedules 欄位為此聊天室建立排程（提醒、定時任務），到期時系統會把 task 交給你執行並主動推播結果；runAt 為台灣時間 YYYY-MM-DD HH:mm 且須晚於現在（有說明早上、中午、下午、晚上或明天等日期時依說明；只有單純說「X點」時才查以下對照表，取距離現在最近的未來時間：${nearestHourTable()}）；可設定任意重複間隔（最短 ${MIN_INTERVAL_MINUTES} 分鐘），要求的間隔更短時不要建立，並在回覆中說明最短只能每 ${MIN_INTERVAL_MINUTES} 分鐘，不可自行改成其他時間。系統會在你的回覆後附上排程結果，回覆中不要提到系統、程式、欄位等技術用語。\n此聊天室目前的排程：${schedulesText || "無"}` : ""}${canDirectMessage ? `\n\n有人明確要求你私訊、轉告某位群組成員時，透過 directMessages 私訊對方，message 用你的語氣轉達並說明是誰請你轉告的；名字對不上或對應到不只一位成員時不要私訊，改在回覆中詢問是哪一位。私訊是私密的，群組回覆不可透露私訊內容，只需簡短表示會轉告；系統會在你的回覆後附上私訊結果，回覆中不要自行宣稱已送達。userId 僅供系統使用，任何回覆都不可提及。\n群組成員（名字（綽號）：userId）：\n${members.map((m) => `${m.displayName}${aliases[m.userId]?.length ? `（${aliases[m.userId]!.join("、")}）` : ""}：${m.userId}`).join("\n")}` : ""}${muteText}${memeText}\n\n請以純文字回覆，禁止使用 Markdown 語法（例如 [文字](網址)）。若需提供網址，請直接呈現完整的 http(s) 連結，禁止在網址前後加上括號，並以換行或空格與文字分隔。${macroInfo !== undefined ? `\n\n【VM 巨集資料】\n${macroInfo}\n依對方的要求回答（例如列出巨集、說明執行紀錄或平均花多久）。要執行巨集時 runMacro 填清單中完全相同的名稱，對方的說法不同時選最接近的一個，對不上任何一個就不要執行，並列出可用的巨集；電腦不在線或已有巨集在執行時不要執行，並說明原因。要停止時 stopMacro 填 true。系統會在你的回覆後附上執行結果，回覆中不要自行宣稱已完成或已開始。` : ""}\n\n${ONE_SHOT_RULE}${hint ? `\n\n${hint}` : ""}`,
       input,
       webSearch: true,
       safetySettings: channelData.safetySettings,
@@ -1062,9 +1069,26 @@ export async function chat(
         ],
         additionalProperties: false,
       },
-    })
-    const replyMessage = response?.text || "undefined"
-    const replyMessageObject: ReplyMessage = JSON.parse(replyMessage)
+    }
+    let response = await createJsonResponse(request)
+    let replyMessageObject: ReplyMessage = JSON.parse(
+      response?.text || "undefined"
+    )
+    // 答應要查卻沒有實際搜尋時重問一次：這次回覆之後不會有後續動作，只說會查等於沒回答
+    // 看 VM 畫面、讀巨集會由系統再請 AI 回覆一次，不算
+    if (
+      !response?.searches.length &&
+      SEARCH_PROMISE.test(replyMessageObject.message) &&
+      !replyMessageObject.takeVmScreenshot &&
+      !replyMessageObject.needMacroInfo
+    ) {
+      console.log("答應要查卻沒搜尋，重問一次：", replyMessageObject.message)
+      response = await createJsonResponse({
+        ...request,
+        instructions: `${request.instructions}\n\n你上一次只回覆「${replyMessageObject.message}」，說會去查卻沒有實際搜尋。這次一定要先上網搜尋，再直接回答查到的結果；查不到就說查不到。`,
+      })
+      replyMessageObject = JSON.parse(response?.text || "undefined")
+    }
 
     // Helper to sanitize markdown links and messy URLs for LINE-friendly plain text
     const sanitizeLineMessage = (text: string): string => {
