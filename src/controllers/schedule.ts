@@ -200,6 +200,7 @@ async function runSchedule(channelData: ChannelData, schedule: Schedule) {
   await addHistory(channelData.channelId, schedule.chatId, {
     message: `[你(${channelData.name})的排程推播] ${result.message}`,
     userId: "ai",
+    ...(result.quickReplies?.length && { quickReplies: result.quickReplies }),
     createdAt: getTime(),
   })
 

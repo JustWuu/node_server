@@ -29,6 +29,7 @@ import {
   chat,
   dallE,
   shouldReply,
+  isQuickReplyAnswer,
   pickMeme,
   describeImage,
   describeNearbyPlaces,
@@ -712,6 +713,11 @@ const handleEvent = async (
     ) {
       aiReplied = true
       quietRequested = quietKeyword
+    } else if (
+      await isQuickReplyAnswer(channelData, chatId, text, event.timestamp)
+    ) {
+      // 點選快速回覆一定回覆（安靜期間也是，按鈕是豆花自己給的）
+      aiReplied = true
     } else if (!muted) {
       // 安靜期間不主動插話；被要求安靜時簡短回一句表示收到
       const result = await shouldReply(
@@ -903,6 +909,10 @@ const handleEvent = async (
     // 卡片標題、梗圖、排程與私訊結果一併記錄，讓 AI 記得做過什麼
     message: `[你(${channelData.name})的回覆] ${meme ? `（傳了梗圖「${meme.caption}」）` : chatCompletion.message}${chatCompletion.cards?.length ? `（卡片：${chatCompletion.cards.map((card) => card.title).join("、")}）` : ""}${vmImageUrl ? "（附 VM 截圖）" : ""}${notes ? `\n${notes}` : ""}`,
     userId: "ai",
+    // Firestore 不接受 undefined 欄位，有選項才寫入
+    ...(chatCompletion.quickReplies?.length && {
+      quickReplies: chatCompletion.quickReplies,
+    }),
     createdAt: getTime(),
   })
 

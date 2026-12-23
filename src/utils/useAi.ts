@@ -170,6 +170,28 @@ async function getHistory(
     .reverse()
 }
 
+/**
+ * 訊息是否為點選 AI 上一則回覆的快速回覆：點按鈕送出的是一般文字，與 AI 給的選項完全相同
+ * 由程式比對，點了按鈕卻不回會很奇怪，不交給 AI 判斷
+ */
+export async function isQuickReplyAnswer(
+  channelData: ChannelData,
+  chatId: string,
+  text: string,
+  until: number
+): Promise<boolean> {
+  // 與 getHistory 相同筆數，共用同一份快取
+  const docs = await readHistory(
+    channelData.channelId,
+    chatId,
+    channelData.memory + HISTORY_EXTRA
+  )
+  const lastAiReply = docs.find(
+    (doc) => doc.userId === "ai" && doc.createdAt < until
+  )
+  return !!lastAiReply?.quickReplies?.includes(text.trim())
+}
+
 // 圖片描述、語音轉寫都用便宜的判斷模型
 const mediaModel = () => process.env.REPLY_CHECK_MODEL || "gpt-4.1-nano"
 

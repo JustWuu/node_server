@@ -10,6 +10,8 @@ export interface HistoryDoc {
   userId?: string
   displayName?: string
   aiReplied?: boolean
+  // AI 回覆附的快速回覆選項：用戶點按鈕送出的是一般文字，需比對這裡才知道是點選
+  quickReplies?: string[]
   createdAt: number
 }
 
