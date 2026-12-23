@@ -492,10 +492,12 @@ export const buildMessages = async (
       0,
       20
     )
-    // 頭像放在 public/avatars/{mood}.png；沒有該情緒的圖片或未設定 AVATAR_URL 時維持原本的頭像
+    // 頭像依 bot 分開放在 public/avatars/{channelId}/{mood}.png，避免其他 bot 用到別人的臉
+    // 沒有該情緒的圖片或未設定 AVATAR_URL 時維持原本的頭像（只換顯示名稱）
+    const avatar = `${channelData.channelId}/${options.mood}.png`
     const iconUrl =
-      process.env.AVATAR_URL && existsSync(`public/avatars/${options.mood}.png`)
-        ? `${process.env.AVATAR_URL}/${options.mood}.png`
+      process.env.AVATAR_URL && existsSync(`public/avatars/${avatar}`)
+        ? `${process.env.AVATAR_URL}/${avatar}`
         : undefined
     messages.forEach((m) => (m.sender = { name, iconUrl }))
   }
